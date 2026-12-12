@@ -174,7 +174,7 @@ export class TelegramUserbotDO extends DurableObject {
     let target = resolvedUsers.find((user) => text(user.id ?? user.user_id ?? user.userId) === targetId);
     let accessHash = text(target?.access_hash ?? target?.accessHash);
     if (!accessHash) accessHash = text(peer?.access_hash ?? peer?.accessHash);
-    console.log("Telegram test-send peer diagnostics:", {
+    const diagnostics = {
       resolvedType: resolved?._ || resolved?.constructorName || typeof resolved,
       resolvedKeys: resolved && typeof resolved === "object" ? Object.keys(resolved) : [],
       peerType: peer?._ || peer?.constructorName || typeof peer,
@@ -190,15 +190,20 @@ export class TelegramUserbotDO extends DurableObject {
       peerHasAccessHash: peer?.access_hash != null || peer?.accessHash != null,
       selectedAccessHashPresent: Boolean(accessHash),
       selectedAccessHashType: typeof (target?.access_hash ?? target?.accessHash ?? peer?.access_hash ?? peer?.accessHash),
-    });
-    if (!targetId) throw new Error("Telegram username @zero_d4y did not resolve to a user.");
-    if (!accessHash) throw new Error("Telegram resolved @zero_d4y but did not return its access hash.");
-    await this.client.invoke("messages.sendMessage", {
-      peer: { _: "inputPeerUser", user_id: Number(targetId), access_hash: accessHash },
-      message: "hello",
-      random_id: this.createRandomId(),
-    });
-    return { sent: true, to: "@zero_d4y", message: "hello", targetUserId: targetId };
+    };
+    console.log("Telegram test-send peer diagnostics:", diagnostics);
+    if (!targetId) throw new Error(JSON.stringify({ message: "Telegram username @zero_d4y did not resolve to a user.", diagnostics }));
+    if (!accessHash) throw new Error(JSON.stringify({ message: "Telegram resolved @zero_d4y but did not return its access hash.", diagnostics }));
+    try {
+      await this.client.invoke("messages.sendMessage", {
+        peer: { _: "inputPeerUser", user_id: Number(targetId), access_hash: accessHash },
+        message: "hello",
+        random_id: this.createRandomId(),
+      });
+    } catch (error) {
+      throw new Error(JSON.stringify({ message: String(error?.message || error), diagnostics }));
+    }
+    return { sent: true, to: "@zero_d4y", message: "hello", targetUserId: targetId, diagnostics };
   }
 
   async refreshDialogUsers() {
