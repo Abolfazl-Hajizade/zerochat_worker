@@ -14,7 +14,7 @@ function replaceOnce(needle, replacement, label) {
 
 replaceOnce(
   "import (\n",
-  "import (\n\t\"bytes\"\n\t\"strconv\"\n",
+  "import (\n\t\"bytes\"\n\t\"reflect\"\n\t\"strconv\"\n\t\"strings\"\n",
   "import block",
 );
 
@@ -33,7 +33,7 @@ replaceOnce(
 \t// Expose MTProto push updates to JavaScript.
 \tif onUpdate := opts.Get("onUpdate"); onUpdate.Type() == js.TypeFunction {
 \t\tclient.OnUpdateReceived(func(_ *telegram.Client, updates tg.UpdatesClass) {
-\t\t\tdata, marshalErr := json.Marshal(updates)
+\t\t\tdata, marshalErr := marshalTLUpdateJSON(updates)
 \t\t\tif marshalErr != nil {
 \t\t\t\treturn
 \t\t\t}
@@ -162,7 +162,61 @@ replaceOnce(
 func jsonToJSValue(b []byte) js.Value {
 \treturn js.Global().Get("JSON").Call("parse", string(b))
 }`,
-  `func jsValueToJSON(v js.Value) []byte {
+  `// marshalTLUpdateJSON preserves the concrete Telegram TL constructor names.
+func marshalTLUpdateJSON(value any) ([]byte, error) {
+\tdata, err := json.Marshal(value)
+\tif err != nil { return nil, err }
+\tvar payload any
+\tif err := json.Unmarshal(data, &payload); err != nil { return nil, err }
+\tenrichTLJSON(payload, reflect.ValueOf(value))
+\treturn json.Marshal(payload)
+}
+
+var tlObjectType = reflect.TypeOf((*tg.TLObject)(nil)).Elem()
+
+func enrichTLJSON(payload any, source reflect.Value) {
+\tfor source.IsValid() && (source.Kind() == reflect.Interface || source.Kind() == reflect.Pointer) {
+\t\tif source.IsNil() { return }
+\t\tsource = source.Elem()
+\t}
+\tif !source.IsValid() { return }
+\tswitch source.Kind() {
+\tcase reflect.Struct:
+\t\tobject, ok := payload.(map[string]any)
+\t\tif !ok { return }
+\t\tif source.CanAddr() && source.Addr().Type().Implements(tlObjectType) {
+\t\t\tname := source.Type().Name()
+\t\t\tif name != "" {
+\t\t\t\tkey := strings.ToLower(name[:1]) + name[1:]
+\t\t\t\tif _, exists := object["_"]; !exists { object["_"] = key }
+\t\t\t}
+\t\t}
+\t\ttyp := source.Type()
+\t\tfor i := 0; i < source.NumField(); i++ {
+\t\t\tfield := typ.Field(i)
+\t\t\tif field.PkgPath != "" { continue }
+\t\t\ttag := field.Tag.Get("json")
+\t\t\tif tag == "-" { continue }
+\t\t\tname := strings.Split(tag, ",")[0]
+\t\t\tif name == "" { name = field.Name }
+\t\t\tif child, exists := object[name]; exists { enrichTLJSON(child, source.Field(i)) }
+\t\t}
+\tcase reflect.Slice, reflect.Array:
+\t\titems, ok := payload.([]any)
+\t\tif !ok { return }
+\t\tfor i := 0; i < source.Len() && i < len(items); i++ { enrichTLJSON(items[i], source.Index(i)) }
+\tcase reflect.Map:
+\t\titems, ok := payload.(map[string]any)
+\t\tif !ok { return }
+\t\titer := source.MapRange()
+\t\tfor iter.Next() {
+\t\t\tkey := fmt.Sprint(iter.Key().Interface())
+\t\t\tif child, exists := items[key]; exists { enrichTLJSON(child, iter.Value()) }
+\t\t}
+\t}
+}
+
+func jsValueToJSON(v js.Value) []byte {
 \ts := js.Global().Get("JSON").Call("stringify", v).String()
 \tvar value any
 \tdecoder := json.NewDecoder(bytes.NewBufferString(s))
