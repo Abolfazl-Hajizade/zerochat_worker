@@ -168,43 +168,52 @@ func jsonToJSValue(b []byte) js.Value {
 }`,
   `// marshalTLUpdateJSON preserves the concrete Telegram TL constructor names.
 func updateDiagnostics(updates tg.UpdatesClass) map[string]any {
-\tupdateTypes := make([]string, 0)
-\tmessageTypes := make([]string, 0)
-\taddUpdate := func(item tg.UpdateClass) {
-\t\tif item == nil { return }
-\t\tupdateTypes = append(updateTypes, fmt.Sprintf("%T", item))
-\t\tswitch v := item.(type) {
-\t\tcase *tg.UpdateNewMessage:
-\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
-\t\tcase *tg.UpdateNewChannelMessage:
-\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
-\t\tcase *tg.UpdateEditMessage:
-\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
-\t\tcase *tg.UpdateEditChannelMessage:
-\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
-\t\t}
-\t}
-\tswitch v := updates.(type) {
-\tcase *tg.Updates:
-\t\tfor _, item := range v.Updates { addUpdate(item) }
-\tcase *tg.UpdatesCombined:
-\t\tfor _, item := range v.Updates { addUpdate(item) }
-\tcase *tg.UpdateShort:
-\t\taddUpdate(v.Update)
-\tcase *tg.UpdateShortMessage:
-\t\tmessageTypes = append(messageTypes, fmt.Sprintf("%T", v))
-\tcase *tg.UpdateShortChatMessage:
-\t\tmessageTypes = append(messageTypes, fmt.Sprintf("%T", v))
-\t}
-\treturn map[string]any{
-\t\t"goType": fmt.Sprintf("%T", updates),
-\t\t"constructorId": fmt.Sprintf("0x%08x", updates.ConstructorID()),
-\t\t"updatesCount": len(updateTypes),
-\t\t"nestedUpdateTypes": updateTypes,
-\t\t"messageTypes": messageTypes,
-\t}
+	updateTypes := make([]string, 0)
+	messageTypes := make([]string, 0)
+	peerTypes := make([]string, 0)
+	outFlags := make([]bool, 0)
+	addMessage := func(message *tg.Message) {
+		if message == nil { return }
+		messageTypes = append(messageTypes, fmt.Sprintf("%T", message))
+		if message.PeerID == nil { peerTypes = append(peerTypes, "unknown") } else { peerTypes = append(peerTypes, fmt.Sprintf("%T", message.PeerID)) }
+		outFlags = append(outFlags, message.Out)
+	}
+	addUpdate := func(item tg.UpdateClass) {
+		if item == nil { return }
+		updateTypes = append(updateTypes, fmt.Sprintf("%T", item))
+		switch v := item.(type) {
+		case *tg.UpdateNewMessage: addMessage(v.Message)
+		case *tg.UpdateNewChannelMessage: addMessage(v.Message)
+		case *tg.UpdateEditMessage: addMessage(v.Message)
+		case *tg.UpdateEditChannelMessage: addMessage(v.Message)
+		}
+	}
+	switch v := updates.(type) {
+	case *tg.Updates:
+		for _, item := range v.Updates { addUpdate(item) }
+	case *tg.UpdatesCombined:
+		for _, item := range v.Updates { addUpdate(item) }
+	case *tg.UpdateShort:
+		addUpdate(v.Update)
+	case *tg.UpdateShortMessage:
+		messageTypes = append(messageTypes, fmt.Sprintf("%T", v))
+		peerTypes = append(peerTypes, "*tg.PeerUser")
+		outFlags = append(outFlags, v.Out)
+	case *tg.UpdateShortChatMessage:
+		messageTypes = append(messageTypes, fmt.Sprintf("%T", v))
+		peerTypes = append(peerTypes, "*tg.PeerChat")
+		outFlags = append(outFlags, v.Out)
+	}
+	return map[string]any{
+		"goType": fmt.Sprintf("%T", updates),
+		"constructorId": fmt.Sprintf("0x%08x", updates.ConstructorID()),
+		"updatesCount": len(updateTypes),
+		"nestedUpdateTypes": updateTypes,
+		"messageTypes": messageTypes,
+		"messagePeerTypes": peerTypes,
+		"messageOutFlags": outFlags,
+	}
 }
-
 func marshalTLUpdateJSON(value any) ([]byte, error) {
 \tdata, err := json.Marshal(value)
 \tif err != nil { return nil, err }
