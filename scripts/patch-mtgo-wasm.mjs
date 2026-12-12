@@ -172,11 +172,17 @@ func updateDiagnostics(updates tg.UpdatesClass) map[string]any {
 	messageTypes := make([]string, 0)
 	peerTypes := make([]string, 0)
 	outFlags := make([]bool, 0)
-	addMessage := func(message *tg.Message) {
+	addMessage := func(message tg.MessageClass) {
 		if message == nil { return }
 		messageTypes = append(messageTypes, fmt.Sprintf("%T", message))
-		if message.PeerID == nil { peerTypes = append(peerTypes, "unknown") } else { peerTypes = append(peerTypes, fmt.Sprintf("%T", message.PeerID)) }
-		outFlags = append(outFlags, message.Out)
+		concrete, ok := message.(*tg.Message)
+		if !ok {
+			peerTypes = append(peerTypes, "unknown")
+			outFlags = append(outFlags, false)
+			return
+		}
+		if concrete.PeerID == nil { peerTypes = append(peerTypes, "unknown") } else { peerTypes = append(peerTypes, fmt.Sprintf("%T", concrete.PeerID)) }
+		outFlags = append(outFlags, concrete.Out)
 	}
 	addUpdate := func(item tg.UpdateClass) {
 		if item == nil { return }
