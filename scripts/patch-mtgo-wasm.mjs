@@ -49,6 +49,39 @@ replaceOnce(
 );
 
 replaceOnce(
+  `\t\t// -- Peer resolution --
+\t\t"resolveUsername": js.FuncOf(jsRPC("contacts.resolveUsername", "")),`,
+  `\t\t// -- Peer resolution --
+\t\t"resolveUsername": js.FuncOf(jsRPC("contacts.resolveUsername", "")),
+\t\t"resolvePeer": js.FuncOf(func(this js.Value, args []js.Value) any {
+\t\t\tif len(args) < 1 || args[0].Type() != js.TypeString {
+\t\t\t\treturn newPromise(func(_, reject js.Value) {
+\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("resolvePeer: username string required")))
+\t\t\t\t})
+\t\t\t}
+\t\t\tusername := args[0].String()
+\t\t\treturn newPromise(func(resolve, reject js.Value) {
+\t\t\t\tsafeGo(reject, func() {
+\t\t\t\t\tctx, cancel := context.WithTimeout(context.Background(), timeout)
+\t\t\t\t\tdefer cancel()
+\t\t\t\t\tpeer, err := client.ResolvePeer(ctx, username)
+\t\t\t\t\tif err != nil {
+\t\t\t\t\t\treject.Invoke(jsError(err))
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+\t\t\t\t\tdata, err := json.Marshal(peer)
+\t\t\t\t\tif err != nil {
+\t\t\t\t\t\treject.Invoke(jsError(err))
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+\t\t\t\t\tresolve.Invoke(jsonToJSValue(data))
+\t\t\t\t})
+\t\t\t})
+\t\t}),`,
+  "resolvePeer bridge insertion point",
+);
+
+replaceOnce(
   `func jsValueToJSON(v js.Value) []byte {
 \ts := js.Global().Get("JSON").Call("stringify", v).String()
 \treturn []byte(s)

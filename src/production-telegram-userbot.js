@@ -177,43 +177,35 @@ export class TelegramUserbotDO extends DurableObject {
 
   async sendTestMessage() {
     if (!this.client || !this.status.connected) throw new Error("Telegram account is not connected.");
-    const resolved = await this.client.invoke("contacts.resolveUsername", { username: "zero_d4y" });
-    const peer = resolved?.peer;
-    const targetId = text(peer?.user_id ?? peer?.userId);
-    const resolvedUsers = Array.isArray(resolved?.users) ? resolved.users : [];
-    let target = resolvedUsers.find((user) => text(user.id ?? user.user_id ?? user.userId) === targetId);
-    let accessHash = text(target?.access_hash ?? target?.accessHash);
-    if (!accessHash) accessHash = text(peer?.access_hash ?? peer?.accessHash);
+    if (typeof this.client.resolvePeer !== "function") {
+      throw new Error("MTProto peer resolver is unavailable in the deployed WASM bridge.");
+    }
+
+    // Resolve through MTGo's own peer manager; do not hand-roll InputPeerUser.
+    const resolvedPeer = await this.client.resolvePeer("@zero_d4y");
     const diagnostics = {
-      resolvedType: resolved?._ || resolved?.constructorName || typeof resolved,
-      resolvedKeys: resolved && typeof resolved === "object" ? Object.keys(resolved) : [],
-      peerType: peer?._ || peer?.constructorName || typeof peer,
-      peerKeys: peer && typeof peer === "object" ? Object.keys(peer) : [],
-      targetId: targetId || null,
-      resolvedUsers: resolvedUsers.map((user) => ({
-        id: text(user?.id ?? user?.user_id ?? user?.userId) || null,
-        type: user?._ || user?.constructorName || typeof user,
-        hasAccessHash: user?.access_hash != null || user?.accessHash != null,
-        accessHashType: typeof (user?.access_hash ?? user?.accessHash),
-      })),
-      selectedTargetFound: Boolean(target),
-      peerHasAccessHash: peer?.access_hash != null || peer?.accessHash != null,
-      selectedAccessHashPresent: Boolean(accessHash),
-      selectedAccessHashType: typeof (target?.access_hash ?? target?.accessHash ?? peer?.access_hash ?? peer?.accessHash),
+      resolver: "MTGo Client.ResolvePeer",
+      peerType: resolvedPeer?._ || resolvedPeer?.constructorName || typeof resolvedPeer,
+      peerKeys: resolvedPeer && typeof resolvedPeer === "object" ? Object.keys(resolvedPeer) : [],
+      userId: text(resolvedPeer?.user_id ?? resolvedPeer?.userId) || null,
+      hasAccessHash: resolvedPeer?.access_hash != null || resolvedPeer?.accessHash != null,
+      accessHashType: typeof (resolvedPeer?.access_hash ?? resolvedPeer?.accessHash),
     };
-    console.log("Telegram test-send peer diagnostics:", diagnostics);
-    if (!targetId) throw new Error(JSON.stringify({ message: "Telegram username @zero_d4y did not resolve to a user.", diagnostics }));
-    if (!accessHash) throw new Error(JSON.stringify({ message: "Telegram resolved @zero_d4y but did not return its access hash.", diagnostics }));
+    console.log("Telegram resolved peer via MTGo:", diagnostics);
+
+    if (!resolvedPeer || typeof resolvedPeer !== "object") {
+      throw new Error(JSON.stringify({ message: "MTGo peer resolver returned an invalid peer.", diagnostics }));
+    }
     try {
       await this.client.invoke("messages.sendMessage", {
-        peer: { _: "inputPeerUser", user_id: Number(targetId), access_hash: accessHash },
+        peer: resolvedPeer,
         message: "hello",
         random_id: this.createRandomId(),
       });
     } catch (error) {
       throw new Error(JSON.stringify({ message: String(error?.message || error), diagnostics }));
     }
-    return { sent: true, to: "@zero_d4y", message: "hello", targetUserId: targetId, diagnostics };
+    return { sent: true, to: "@zero_d4y", message: "hello", targetUserId: diagnostics.userId, diagnostics };
   }
 
   async refreshDialogUsers() {
