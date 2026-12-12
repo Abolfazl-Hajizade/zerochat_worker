@@ -170,10 +170,28 @@ export class TelegramUserbotDO extends DurableObject {
     const resolved = await this.client.invoke("contacts.resolveUsername", { username: "zero_d4y" });
     const peer = resolved?.peer;
     const targetId = text(peer?.user_id ?? peer?.userId);
-    if (!targetId) throw new Error("Telegram username @zero_d4y did not resolve to a user.");
-    let target = (Array.isArray(resolved.users) ? resolved.users : []).find((user) => text(user.id) === targetId);
+    const resolvedUsers = Array.isArray(resolved?.users) ? resolved.users : [];
+    let target = resolvedUsers.find((user) => text(user.id ?? user.user_id ?? user.userId) === targetId);
     let accessHash = text(target?.access_hash ?? target?.accessHash);
     if (!accessHash) accessHash = text(peer?.access_hash ?? peer?.accessHash);
+    console.log("Telegram test-send peer diagnostics:", {
+      resolvedType: resolved?._ || resolved?.constructorName || typeof resolved,
+      resolvedKeys: resolved && typeof resolved === "object" ? Object.keys(resolved) : [],
+      peerType: peer?._ || peer?.constructorName || typeof peer,
+      peerKeys: peer && typeof peer === "object" ? Object.keys(peer) : [],
+      targetId: targetId || null,
+      resolvedUsers: resolvedUsers.map((user) => ({
+        id: text(user?.id ?? user?.user_id ?? user?.userId) || null,
+        type: user?._ || user?.constructorName || typeof user,
+        hasAccessHash: user?.access_hash != null || user?.accessHash != null,
+        accessHashType: typeof (user?.access_hash ?? user?.accessHash),
+      })),
+      selectedTargetFound: Boolean(target),
+      peerHasAccessHash: peer?.access_hash != null || peer?.accessHash != null,
+      selectedAccessHashPresent: Boolean(accessHash),
+      selectedAccessHashType: typeof (target?.access_hash ?? target?.accessHash ?? peer?.access_hash ?? peer?.accessHash),
+    });
+    if (!targetId) throw new Error("Telegram username @zero_d4y did not resolve to a user.");
     if (!accessHash) throw new Error("Telegram resolved @zero_d4y but did not return its access hash.");
     await this.client.invoke("messages.sendMessage", {
       peer: { _: "inputPeerUser", user_id: Number(targetId), access_hash: accessHash },
