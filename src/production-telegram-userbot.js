@@ -152,10 +152,26 @@ export class TelegramUserbotDO extends DurableObject {
           updatesCount: Number.isSafeInteger(goDiagnostics?.updatesCount) ? goDiagnostics.updatesCount : 0,
           nestedUpdateTypes: Array.isArray(goDiagnostics?.nestedUpdateTypes) ? goDiagnostics.nestedUpdateTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
           messageTypes: Array.isArray(goDiagnostics?.messageTypes) ? goDiagnostics.messageTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
+          messagePeerTypes: Array.isArray(goDiagnostics?.messagePeerTypes) ? goDiagnostics.messagePeerTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
+          messageOutFlags: Array.isArray(goDiagnostics?.messageOutFlags) ? goDiagnostics.messageOutFlags.slice(0, 20).map((v) => v === true) : [],
         };
-        console.log("Telegram update received:", { updateType, extractedMessages: extracted.length, ...safeGoDiagnostics });
+        const eventCounts = { privateIncoming: 0, privateOutgoing: 0, group: 0, channel: 0, unknown: 0 };
+        for (let i = 0; i < safeGoDiagnostics.messagePeerTypes.length; i++) {
+          const peerType = safeGoDiagnostics.messagePeerTypes[i];
+          const outgoing = safeGoDiagnostics.messageOutFlags[i] === true;
+          if (peerType.includes("PeerUser")) eventCounts[outgoing ? "privateOutgoing" : "privateIncoming"]++;
+          else if (peerType.includes("PeerChat")) eventCounts.group++;
+          else if (peerType.includes("PeerChannel")) eventCounts.channel++;
+          else eventCounts.unknown++;
+        }
+        console.log("Telegram update received:", { updateType, extractedMessages: extracted.length, ...safeGoDiagnostics, eventCounts });
         this.status = {
           ...this.status,
+          privateIncomingUpdateEvents: (this.status.privateIncomingUpdateEvents || 0) + eventCounts.privateIncoming,
+          privateOutgoingUpdateEvents: (this.status.privateOutgoingUpdateEvents || 0) + eventCounts.privateOutgoing,
+          groupUpdateEvents: (this.status.groupUpdateEvents || 0) + eventCounts.group,
+          channelUpdateEvents: (this.status.channelUpdateEvents || 0) + eventCounts.channel,
+          unknownPeerUpdateEvents: (this.status.unknownPeerUpdateEvents || 0) + eventCounts.unknown,
           lastUpdateAt: Date.now(),
           lastUpdateType: updateType,
           lastUpdateMessages: extracted.length,
@@ -164,6 +180,13 @@ export class TelegramUserbotDO extends DurableObject {
           lastUpdateUpdatesCount: safeGoDiagnostics.updatesCount,
           lastUpdateNestedUpdateTypes: safeGoDiagnostics.nestedUpdateTypes,
           lastUpdateMessageTypes: safeGoDiagnostics.messageTypes,
+          lastUpdateMessagePeerTypes: safeGoDiagnostics.messagePeerTypes,
+          lastUpdateMessageOutFlags: safeGoDiagnostics.messageOutFlags,
+          lastUpdatePrivateIncoming: eventCounts.privateIncoming,
+          lastUpdatePrivateOutgoing: eventCounts.privateOutgoing,
+          lastUpdateGroupMessages: eventCounts.group,
+          lastUpdateChannelMessages: eventCounts.channel,
+          lastUpdateUnknownPeerMessages: eventCounts.unknown,
         };
         const task = this.updateChain.then(() => this.handleUpdate(update));
         this.updateChain = task.catch((error) => {
