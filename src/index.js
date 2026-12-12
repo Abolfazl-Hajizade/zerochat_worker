@@ -9,7 +9,7 @@ export default {
       const stub = env.TELEGRAM_USERBOT.getByName("personal-account");
       const status = await stub.fetch("https://userbot/status");
       const data = await status.json();
-      return Response.json({ ok: true, service: "qubo-telegram-userbot-experiment", userbot: { connected: !!data.connected, phase: data.phase || "idle", targetResolved: !!data.targetResolved } });
+      return Response.json({ ok: true, service: "qubo-telegram-userbot-experiment", userbot: { connected: !!data.connected, phase: data.phase || "idle", privateMessagesEnabled: !!data.privateMessagesEnabled } });
     }
     if (url.pathname === "/wasm-probe") {
       try {
