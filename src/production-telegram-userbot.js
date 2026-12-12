@@ -2,7 +2,6 @@ import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import wasmModule from "./mtgo-wasm.wasm";
 
-const TARGET_USERNAME = "zero_d4y";
 let runtimePromise;
 
 async function loadMtgoRuntime() {
@@ -45,13 +44,30 @@ function senderId(message) {
   return text(from?.user_id ?? from?.userId ?? from?.id);
 }
 
+function collectUsers(value, out = []) {
+  if (!value || typeof value !== "object") return out;
+  if (Array.isArray(value)) {
+    for (const item of value) collectUsers(item, out);
+    return out;
+  }
+  if (Array.isArray(value.users)) {
+    for (const user of value.users) {
+      if (user && typeof user === "object") out.push(user);
+    }
+  }
+  if (Array.isArray(value.updates)) {
+    for (const item of value.updates) collectUsers(item, out);
+  }
+  return out;
+}
+
 export class TelegramUserbotDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.ctx = ctx;
     this.env = env;
     this.client = null;
-    this.target = null;
+    this.userAccessHashes = new Map();
     this.starting = null;
     this.updateChain = Promise.resolve();
     this.status = { connected: false, phase: "idle" };
@@ -105,26 +121,39 @@ export class TelegramUserbotDO extends DurableObject {
     const me = client.me();
     if (!me || me.is_bot) throw new Error("The configured Telegram session is not an authenticated personal account.");
 
-    const resolved = await client.resolveUsername({ username: TARGET_USERNAME });
-    const target = resolved?.users?.find((user) => String(user.username || "").toLowerCase() === TARGET_USERNAME);
-    if (!target?.id || !target?.access_hash) throw new Error("Could not resolve @zero_d4y to a Telegram user ID.");
-
-    this.target = { id: text(target.id), accessHash: text(target.access_hash) };
-    this.status = { connected: true, phase: "connected", accountId: text(me.id), targetResolved: true };
+    this.status = {
+      connected: true,
+      phase: "connected",
+      accountId: text(me.id),
+      privateMessagesEnabled: true,
+    };
     await this.ctx.storage.setAlarm(Date.now() + 12 * 60 * 1000);
   }
 
   async handleUpdate(update) {
-    if (!this.client || !this.target) return;
+    if (!this.client) return;
+    for (const user of collectUsers(update)) {
+      const id = text(user.id ?? user.user_id ?? user.userId);
+      const accessHash = text(user.access_hash ?? user.accessHash);
+      if (id && accessHash) this.userAccessHashes.set(id, accessHash);
+    }
+
     for (const message of newMessages(update)) {
       if (message.out === true || message._ === "messageService" || !message.message) continue;
-      if (senderId(message) !== this.target.id) continue;
+      const fromId = senderId(message);
       const peer = message.peer_id ?? message.peerId;
-      if (!peer || text(peer.user_id ?? peer.userId) !== this.target.id) continue;
+      const peerUserId = text(peer?.user_id ?? peer?.userId);
+      // Only one-to-one private messages are handled; groups and channels are ignored.
+      if (!fromId || fromId !== peerUserId) continue;
+      const accessHash = this.userAccessHashes.get(fromId);
+      if (!accessHash) {
+        console.warn("Skipping private Telegram message: sender access hash is unavailable.");
+        continue;
+      }
       const messageId = Number(message.id);
       if (!Number.isSafeInteger(messageId) || messageId <= 0) continue;
 
-      const key = "handled:" + this.target.id + ":" + messageId;
+      const key = "handled:" + fromId + ":" + messageId;
       if (await this.ctx.storage.get(key)) continue;
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
       try {
@@ -148,7 +177,7 @@ export class TelegramUserbotDO extends DurableObject {
         const answer = String(data.choices?.[0]?.message?.content || "").trim();
         if (!answer) throw new Error("AI provider returned an empty answer.");
         await this.client.sendMessage({
-          peer: { _: "inputPeerUser", user_id: Number(this.target.id), access_hash: this.target.accessHash },
+          peer: { _: "inputPeerUser", user_id: Number(fromId), access_hash: accessHash },
           message: answer.slice(0, 4000),
           reply_to: { _: "inputReplyToMessage", reply_to_msg_id: messageId },
         });
@@ -164,7 +193,6 @@ export class TelegramUserbotDO extends DurableObject {
     try {
       if (this.client) await this.client.disconnect();
       this.client = null;
-      this.target = null;
       this.status = { connected: false, phase: "reconnecting" };
       await this.start();
     } catch (error) {
