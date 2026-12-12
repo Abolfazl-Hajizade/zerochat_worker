@@ -37,9 +37,13 @@ replaceOnce(
 \t\t\tif marshalErr != nil {
 \t\t\t\treturn
 \t\t\t}
+\t\t\tdiagnostic, diagnosticErr := json.Marshal(updateDiagnostics(updates))
+\t\t\tif diagnosticErr != nil {
+\t\t\t\tdiagnostic = []byte("{}")
+\t\t\t}
 \t\t\tfunc() {
 \t\t\t\tdefer func() { _ = recover() }()
-\t\t\t\tonUpdate.Invoke(jsonToJSValue(data))
+\t\t\t\tonUpdate.Invoke(jsonToJSValue(data), jsonToJSValue(diagnostic))
 \t\t\t}()
 \t\t})
 \t}
@@ -163,6 +167,44 @@ func jsonToJSValue(b []byte) js.Value {
 \treturn js.Global().Get("JSON").Call("parse", string(b))
 }`,
   `// marshalTLUpdateJSON preserves the concrete Telegram TL constructor names.
+func updateDiagnostics(updates tg.UpdatesClass) map[string]any {
+\tupdateTypes := make([]string, 0)
+\tmessageTypes := make([]string, 0)
+\taddUpdate := func(item tg.UpdateClass) {
+\t\tif item == nil { return }
+\t\tupdateTypes = append(updateTypes, fmt.Sprintf("%T", item))
+\t\tswitch v := item.(type) {
+\t\tcase *tg.UpdateNewMessage:
+\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
+\t\tcase *tg.UpdateNewChannelMessage:
+\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
+\t\tcase *tg.UpdateEditMessage:
+\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
+\t\tcase *tg.UpdateEditChannelMessage:
+\t\t\tif v.Message != nil { messageTypes = append(messageTypes, fmt.Sprintf("%T", v.Message)) }
+\t\t}
+\t}
+\tswitch v := updates.(type) {
+\tcase *tg.Updates:
+\t\tfor _, item := range v.Updates { addUpdate(item) }
+\tcase *tg.UpdatesCombined:
+\t\tfor _, item := range v.Updates { addUpdate(item) }
+\tcase *tg.UpdateShort:
+\t\taddUpdate(v.Update)
+\tcase *tg.UpdateShortMessage:
+\t\tmessageTypes = append(messageTypes, fmt.Sprintf("%T", v))
+\tcase *tg.UpdateShortChatMessage:
+\t\tmessageTypes = append(messageTypes, fmt.Sprintf("%T", v))
+\t}
+\treturn map[string]any{
+\t\t"goType": fmt.Sprintf("%T", updates),
+\t\t"constructorId": fmt.Sprintf("0x%08x", updates.ConstructorID()),
+\t\t"updatesCount": len(updateTypes),
+\t\t"nestedUpdateTypes": updateTypes,
+\t\t"messageTypes": messageTypes,
+\t}
+}
+
 func marshalTLUpdateJSON(value any) ([]byte, error) {
 \tdata, err := json.Marshal(value)
 \tif err != nil { return nil, err }
