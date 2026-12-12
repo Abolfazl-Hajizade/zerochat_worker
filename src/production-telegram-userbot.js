@@ -109,8 +109,18 @@ export class TelegramUserbotDO extends DurableObject {
       }
       return Response.json({ ok: true, ...this.status });
     } catch (error) {
-      console.error("Userbot request failed:", error?.message || error);
-      return Response.json({ ok: false, error: String(error?.message || error).slice(0, 300) }, { status: 503 });
+      const rawError = String(error?.message || error);
+      console.error("Userbot request failed:", rawError);
+      let parsedError = null;
+      try { parsedError = JSON.parse(rawError); } catch {}
+      if (path === "/send-test" && parsedError && typeof parsedError === "object") {
+        return Response.json({
+          ok: false,
+          error: String(parsedError.message || "Telegram send failed").slice(0, 1000),
+          diagnostics: parsedError.diagnostics || null,
+        }, { status: 503 });
+      }
+      return Response.json({ ok: false, error: rawError.slice(0, 1000) }, { status: 503 });
     }
   }
 
