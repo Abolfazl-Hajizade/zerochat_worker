@@ -143,11 +143,28 @@ export class TelegramUserbotDO extends DurableObject {
     const mtgo = await loadMtgoRuntime();
     const client = mtgo.createClient({
       apiID, apiHash, sessionString, timeout: 60,
-      onUpdate: (update) => {
+      onUpdate: (update, goDiagnostics = {}) => {
         const extracted = newMessages(update);
         const updateType = String(update?._ || update?.constructorName || "unknown");
-        console.log("Telegram update received:", { updateType, extractedMessages: extracted.length });
-        this.status = { ...this.status, lastUpdateAt: Date.now(), lastUpdateType: updateType, lastUpdateMessages: extracted.length };
+        const safeGoDiagnostics = {
+          goType: String(goDiagnostics?.goType || "unknown").slice(0, 120),
+          constructorId: String(goDiagnostics?.constructorId || "").slice(0, 20),
+          updatesCount: Number.isSafeInteger(goDiagnostics?.updatesCount) ? goDiagnostics.updatesCount : 0,
+          nestedUpdateTypes: Array.isArray(goDiagnostics?.nestedUpdateTypes) ? goDiagnostics.nestedUpdateTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
+          messageTypes: Array.isArray(goDiagnostics?.messageTypes) ? goDiagnostics.messageTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
+        };
+        console.log("Telegram update received:", { updateType, extractedMessages: extracted.length, ...safeGoDiagnostics });
+        this.status = {
+          ...this.status,
+          lastUpdateAt: Date.now(),
+          lastUpdateType: updateType,
+          lastUpdateMessages: extracted.length,
+          lastUpdateGoType: safeGoDiagnostics.goType,
+          lastUpdateConstructorId: safeGoDiagnostics.constructorId,
+          lastUpdateUpdatesCount: safeGoDiagnostics.updatesCount,
+          lastUpdateNestedUpdateTypes: safeGoDiagnostics.nestedUpdateTypes,
+          lastUpdateMessageTypes: safeGoDiagnostics.messageTypes,
+        };
         const task = this.updateChain.then(() => this.handleUpdate(update));
         this.updateChain = task.catch((error) => {
           console.error("Telegram update handler failed:", { updateType, error: String(error?.message || error).slice(0, 300) });
