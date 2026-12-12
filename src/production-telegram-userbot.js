@@ -248,12 +248,10 @@ export class TelegramUserbotDO extends DurableObject {
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
       try {
         const answer = "hello";
-        await this.client.invoke("messages.sendMessage", {
-          peer: { _: "inputPeerUser", user_id: Number(fromId), access_hash: accessHash },
-          message: answer.slice(0, 4000),
-          random_id: this.createRandomId(),
-          reply_to: { _: "inputReplyToMessage", reply_to_msg_id: messageId },
-        });
+        if (typeof this.client.sendMessageToUser !== "function") {
+          throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
+        }
+        await this.client.sendMessageToUser(fromId, accessHash, answer.slice(0, 4000));
         await this.ctx.storage.put(key, { state: "sent", at: Date.now() });
       } catch (error) {
         await this.ctx.storage.delete(key);
