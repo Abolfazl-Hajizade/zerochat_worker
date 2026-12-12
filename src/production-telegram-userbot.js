@@ -164,6 +164,14 @@ export class TelegramUserbotDO extends DurableObject {
           else if (peerType.includes("PeerChannel")) eventCounts.channel++;
           else eventCounts.unknown++;
         }
+        const privateIncomingEvent = eventCounts.privateIncoming > 0;
+        const privateUpdateTypes = safeGoDiagnostics.nestedUpdateTypes
+          .filter((value) => /Update(New|Edit)/.test(value))
+          .map((value) => value.slice(0, 120));
+        const privateTypeCounts = { ...(this.status.privateIncomingUpdateTypeCounts || {}) };
+        if (privateIncomingEvent) {
+          for (const type of privateUpdateTypes) privateTypeCounts[type] = (privateTypeCounts[type] || 0) + 1;
+        }
         console.log("Telegram update received:", { updateType, extractedMessages: extracted.length, ...safeGoDiagnostics, eventCounts });
         this.status = {
           ...this.status,
@@ -172,6 +180,15 @@ export class TelegramUserbotDO extends DurableObject {
           groupUpdateEvents: (this.status.groupUpdateEvents || 0) + eventCounts.group,
           channelUpdateEvents: (this.status.channelUpdateEvents || 0) + eventCounts.channel,
           unknownPeerUpdateEvents: (this.status.unknownPeerUpdateEvents || 0) + eventCounts.unknown,
+          privateIncomingExtractedMessagesTotal: (this.status.privateIncomingExtractedMessagesTotal || 0) + (privateIncomingEvent ? extracted.length : 0),
+          privateIncomingUpdateTypeCounts: privateTypeCounts,
+          ...(privateIncomingEvent ? {
+            lastPrivateIncomingAt: Date.now(),
+            lastPrivateIncomingUpdateTypes: privateUpdateTypes,
+            lastPrivateIncomingExtractedMessages: extracted.length,
+            lastPrivateIncomingPeerTypes: safeGoDiagnostics.messagePeerTypes,
+            lastPrivateIncomingOutFlags: safeGoDiagnostics.messageOutFlags,
+          } : {}),
           lastUpdateAt: Date.now(),
           lastUpdateType: updateType,
           lastUpdateMessages: extracted.length,
@@ -188,7 +205,7 @@ export class TelegramUserbotDO extends DurableObject {
           lastUpdateChannelMessages: eventCounts.channel,
           lastUpdateUnknownPeerMessages: eventCounts.unknown,
         };
-        const task = this.updateChain.then(() => this.handleUpdate(update));
+        const task = this.updateChain.then(() => this.handleUpdate(update, { ...safeGoDiagnostics, eventCounts, privateIncomingEvent }));
         this.updateChain = task.catch((error) => {
           console.error("Telegram update handler failed:", { updateType, error: String(error?.message || error).slice(0, 300) });
           this.status = { ...this.status, lastHandlerErrorAt: Date.now(), lastHandlerError: String(error?.message || error).slice(0, 300) };
@@ -263,13 +280,24 @@ export class TelegramUserbotDO extends DurableObject {
     }
   }
 
-  async handleUpdate(update) {
+  async handleUpdate(update, updateDiagnostics = {}) {
     if (!this.client) return;
     const messages = newMessages(update);
     let privateCandidates = 0;
     let repliesSent = 0;
     let repliesFailed = 0;
-    console.log("Telegram update processing:", { updateType: String(update?._ || update?.constructorName || "unknown"), extractedMessages: messages.length });
+    const skipCounts = {
+      outgoing: 0,
+      serviceMessage: 0,
+      emptyText: 0,
+      missingSender: 0,
+      missingOrNonPrivatePeer: 0,
+      senderPeerMismatch: 0,
+      missingAccessHash: 0,
+      invalidMessageId: 0,
+      duplicate: 0,
+    };
+    console.log("Telegram update processing:", { updateType: String(update?._ || update?.constructorName || "unknown"), extractedMessages: messages.length, privateIncomingEvent: updateDiagnostics.privateIncomingEvent === true });
     for (const user of collectUsers(update)) {
       const id = text(user.id ?? user.user_id ?? user.userId);
       const accessHash = text(user.access_hash ?? user.accessHash);
@@ -277,12 +305,16 @@ export class TelegramUserbotDO extends DurableObject {
     }
 
     for (const message of messages) {
-      if (message.out === true || message._ === "messageService" || !message.message) continue;
+      if (message.out === true) { skipCounts.outgoing++; continue; }
+      if (message._ === "messageService") { skipCounts.serviceMessage++; continue; }
+      if (!message.message) { skipCounts.emptyText++; continue; }
       const fromId = senderId(message);
+      if (!fromId) { skipCounts.missingSender++; continue; }
       const peer = message.peer_id ?? message.peerId;
       const peerUserId = text(peer?.user_id ?? peer?.userId);
       // Only one-to-one private messages are handled; groups and channels are ignored.
-      if (!fromId || fromId !== peerUserId) continue;
+      if (!peerUserId) { skipCounts.missingOrNonPrivatePeer++; continue; }
+      if (fromId !== peerUserId) { skipCounts.senderPeerMismatch++; continue; }
       privateCandidates++;
       let accessHash = this.userAccessHashes.get(fromId);
       if (!accessHash) {
@@ -290,14 +322,15 @@ export class TelegramUserbotDO extends DurableObject {
         accessHash = this.userAccessHashes.get(fromId);
       }
       if (!accessHash) {
+        skipCounts.missingAccessHash++;
         console.warn("Skipping private Telegram message: sender access hash is unavailable.");
         continue;
       }
       const messageId = Number(message.id);
-      if (!Number.isSafeInteger(messageId) || messageId <= 0) continue;
+      if (!Number.isSafeInteger(messageId) || messageId <= 0) { skipCounts.invalidMessageId++; continue; }
 
       const key = "handled:" + fromId + ":" + messageId;
-      if (await this.ctx.storage.get(key)) continue;
+      if (await this.ctx.storage.get(key)) { skipCounts.duplicate++; continue; }
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
       try {
         const answer = "hello";
@@ -313,7 +346,34 @@ export class TelegramUserbotDO extends DurableObject {
         console.error("Telegram auto-reply failed:", String(error?.message || error).slice(0, 300));
       }
     }
-    const diagnostics = { lastProcessedAt: Date.now(), lastProcessedMessages: messages.length, privateCandidates, repliesSent, repliesFailed };
+    const privateIncomingEvent = updateDiagnostics.privateIncomingEvent === true;
+    const previousSkipTotals = this.status.privateMessageSkipTotals || {};
+    const privateMessageSkipTotals = { ...previousSkipTotals };
+    if (privateIncomingEvent) {
+      for (const [reason, count] of Object.entries(skipCounts)) {
+        privateMessageSkipTotals[reason] = (privateMessageSkipTotals[reason] || 0) + count;
+      }
+    }
+    const diagnostics = {
+      lastProcessedAt: Date.now(),
+      lastProcessedMessages: messages.length,
+      privateCandidates,
+      repliesSent,
+      repliesFailed,
+      privateCandidatesTotal: (this.status.privateCandidatesTotal || 0) + privateCandidates,
+      repliesSentTotal: (this.status.repliesSentTotal || 0) + repliesSent,
+      repliesFailedTotal: (this.status.repliesFailedTotal || 0) + repliesFailed,
+      privateMessageSkipTotals,
+      ...(privateIncomingEvent ? {
+        lastPrivateProcessingAt: Date.now(),
+        lastPrivateProcessingMessages: messages.length,
+        lastPrivateProcessingCandidates: privateCandidates,
+        lastPrivateProcessingRepliesSent: repliesSent,
+        lastPrivateProcessingRepliesFailed: repliesFailed,
+        lastPrivateProcessingSkipCounts: skipCounts,
+        lastPrivateProcessingUpdateTypes: updateDiagnostics.nestedUpdateTypes || [],
+      } : {}),
+    };
     this.status = { ...this.status, ...diagnostics };
     console.log("Telegram update processing completed:", diagnostics);
   }
