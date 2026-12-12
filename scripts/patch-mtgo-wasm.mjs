@@ -118,6 +118,37 @@ replaceOnce(
 \t\t\t\t\tresolve.Invoke(jsonToJSValue(payload))
 \t\t\t\t})
 \t\t\t})
+\t\t}),
+\t\t"sendMessageToUser": js.FuncOf(func(this js.Value, args []js.Value) any {
+\t\t\tif len(args) < 3 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeString || args[2].Type() != js.TypeString {
+\t\t\t\treturn newPromise(func(_, reject js.Value) {
+\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("sendMessageToUser: user id, access hash and message strings required")))
+\t\t\t\t})
+\t\t\t}
+\t\t\tuserID, err1 := strconv.ParseInt(args[0].String(), 10, 64)
+\t\t\taccessHash, err2 := strconv.ParseInt(args[1].String(), 10, 64)
+\t\t\tmessage := args[2].String()
+\t\t\tif err1 != nil || err2 != nil {
+\t\t\t\treturn newPromise(func(_, reject js.Value) {
+\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("sendMessageToUser: invalid Telegram user identifiers")))
+\t\t\t\t})
+\t\t\t}
+\t\t\treturn newPromise(func(resolve, reject js.Value) {
+\t\t\t\tsafeGo(reject, func() {
+\t\t\t\t\tctx, cancel := context.WithTimeout(context.Background(), timeout)
+\t\t\t\t\tdefer cancel()
+\t\t\t\t\tpeer := &tg.InputPeerUser{UserID: userID, AccessHash: accessHash}
+\t\t\t\t\treq := &tg.MessagesSendMessageRequest{Peer: peer, Message: message, RandomID: client.RandomID()}
+\t\t\t\t\t_, err := client.Raw().Invoke(ctx, req, func(r *tg.Reader) (tg.TLObject, error) {
+\t\t\t\t\t\treturn tg.ReadTLObject(r)
+\t\t\t\t\t})
+\t\t\t\t\tif err != nil {
+\t\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("messages.sendMessage: %w", err)))
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+\t\t\t\t\tresolve.Invoke(js.ValueOf(true))
+\t\t\t\t})
+\t\t\t})
 \t\t}),`,
   "typed send method insertion point",
 );
