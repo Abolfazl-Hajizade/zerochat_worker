@@ -1,0 +1,20 @@
+name = "qubo-telegram-userbot-experiment"
+main = "src/index.js"
+compatibility_date = "2026-12-12"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./assets"
+binding = "ASSETS"
+
+[[durable_objects.bindings]]
+name = "TELEGRAM_USERBOT"
+class_name = "TelegramUserbotDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TelegramUserbotDO"]
+
+# Required secret bindings on this isolated script:
+# TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_SESSION, ADMIN_SECRET.
+# No production bindings or secrets are copied here.
