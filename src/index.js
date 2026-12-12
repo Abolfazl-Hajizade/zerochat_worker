@@ -19,9 +19,10 @@ export default {
         return Response.json({ ok: false, wasmInstantiated: false, error: error.message }, { status: 503 });
       }
     }
-    if (url.pathname === "/userbot/start" || url.pathname === "/userbot/status") {
+    if (url.pathname === "/userbot/start" || url.pathname === "/userbot/status" || url.pathname === "/userbot/send-test") {
       const stub = env.TELEGRAM_USERBOT.getByName("personal-account");
-      const target = new URL(url.pathname === "/userbot/start" ? "/start" : "/status", url);
+      const targetPath = url.pathname === "/userbot/start" ? "/start" : url.pathname === "/userbot/status" ? "/status" : "/send-test";
+      const target = new URL(targetPath, url);
       return stub.fetch(new Request(target, { method: request.method, headers: request.headers }));
     }
     return Response.json({ ok: false, error: "Unknown endpoint." }, { status: 404 });
