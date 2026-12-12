@@ -348,7 +348,7 @@ export class TelegramUserbotDO extends DurableObject {
           .replace(/@[A-Za-z0-9_]{3,}/g, "@[redacted]")
           .replace(/\b\d{5,}\b/g, "[redacted-number]")
           .replace(/[A-Fa-f0-9]{24,}/g, "[redacted-token]")
-          .replace(/(?:session|access_hash|api_hash|token|secret)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+          .replace(/(session|access_hash|api_hash|token|secret)\s*[:=]\s*\S+/gi, "$1=[redacted]")
           .slice(0, 240);
         const errorName = String(error?.name || "Error").slice(0, 60);
         const errorCode = String(error?.code || error?.error_code || "").slice(0, 60);
