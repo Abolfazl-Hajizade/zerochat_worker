@@ -158,6 +158,13 @@ export class TelegramUserbotDO extends DurableObject {
     await this.ctx.storage.setAlarm(Date.now() + 12 * 60 * 1000);
   }
 
+  createRandomId() {
+    const words = new Uint32Array(2);
+    crypto.getRandomValues(words);
+    words[0] &= 0x7fffffff;
+    return ((BigInt(words[0]) << 32n) | BigInt(words[1])).toString();
+  }
+
   async sendTestMessage() {
     if (!this.client || !this.status.connected) throw new Error("Telegram account is not connected.");
     const resolved = await this.client.invoke("contacts.resolveUsername", { username: "zero_d4y" });
@@ -168,9 +175,10 @@ export class TelegramUserbotDO extends DurableObject {
     let accessHash = text(target?.access_hash ?? target?.accessHash);
     if (!accessHash) accessHash = text(peer?.access_hash ?? peer?.accessHash);
     if (!accessHash) throw new Error("Telegram resolved @zero_d4y but did not return its access hash.");
-    await this.client.sendMessage({
+    await this.client.invoke("messages.sendMessage", {
       peer: { _: "inputPeerUser", user_id: Number(targetId), access_hash: accessHash },
       message: "hello",
+      random_id: this.createRandomId(),
     });
     return { sent: true, to: "@zero_d4y", message: "hello", targetUserId: targetId };
   }
@@ -227,9 +235,10 @@ export class TelegramUserbotDO extends DurableObject {
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
       try {
         const answer = "hello";
-        await this.client.sendMessage({
+        await this.client.invoke("messages.sendMessage", {
           peer: { _: "inputPeerUser", user_id: Number(fromId), access_hash: accessHash },
           message: answer.slice(0, 4000),
+          random_id: this.createRandomId(),
           reply_to: { _: "inputReplyToMessage", reply_to_msg_id: messageId },
         });
         await this.ctx.storage.put(key, { state: "sent", at: Date.now() });
