@@ -1,0 +1,29 @@
+import { TelegramUserbotDO, loadMtgoRuntime } from "./production-telegram-userbot.js";
+
+export { TelegramUserbotDO };
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/health") {
+      const stub = env.TELEGRAM_USERBOT.getByName("personal-account");
+      const status = await stub.fetch("https://userbot/status");
+      const data = await status.json();
+      return Response.json({ ok: true, service: "qubo-telegram-userbot-experiment", userbot: { connected: !!data.connected, phase: data.phase || "idle", targetResolved: !!data.targetResolved } });
+    }
+    if (url.pathname === "/wasm-probe") {
+      try {
+        const mtgo = await loadMtgoRuntime();
+        return Response.json({ ok: true, wasmInstantiated: true, createClientAvailable: typeof mtgo.createClient === "function", telegramConnected: false });
+      } catch (error) {
+        return Response.json({ ok: false, wasmInstantiated: false, error: error.message }, { status: 503 });
+      }
+    }
+    if (url.pathname === "/userbot/start" || url.pathname === "/userbot/status") {
+      const stub = env.TELEGRAM_USERBOT.getByName("personal-account");
+      const target = new URL(url.pathname === "/userbot/start" ? "/start" : "/status", url);
+      return stub.fetch(new Request(target, { method: request.method, headers: request.headers }));
+    }
+    return Response.json({ ok: false, error: "Unknown endpoint." }, { status: 404 });
+  },
+};
