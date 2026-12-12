@@ -1,0 +1,57 @@
+name: Telegram userbot workspace checks
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches:
+      - feature/telegram-userbot-worker
+    paths:
+      - "infra/telegram-userbot-worker/**"
+      - ".github/workflows/telegram-userbot-checks.yml"
+  pull_request:
+    paths:
+      - "infra/telegram-userbot-worker/**"
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/telegram-userbot-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-package-lock
+      - name: Syntax check
+        run: npm run check
+      - name: Unit tests
+        run: npm test
+      - name: Build patched MTProto WASM bridge
+        working-directory: ${{ runner.temp }}
+        run: |
+          git clone --depth 1 https://github.com/mtgo-labs/wasm.git mtgo-wasm
+          cd mtgo-wasm
+          node "${{ github.workspace }}/infra/telegram-userbot-worker/scripts/patch-mtgo-wasm.mjs" wasm/bridge.go
+          go version
+          GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o mtgo-wasm.wasm .
+          gzip -9 -c mtgo-wasm.wasm > mtgo-wasm.wasm.gz
+          mkdir -p "${{ github.workspace }}/infra/telegram-userbot-worker/assets"
+          cp mtgo-wasm.wasm.gz "${{ github.workspace }}/infra/telegram-userbot-worker/assets/mtgo-wasm.wasm.gz"
+          cp mtgo-wasm.wasm "${{ github.workspace }}/infra/telegram-userbot-worker/src/mtgo-wasm.wasm"
+          stat -c "Stripped WASM size: %s bytes" mtgo-wasm.wasm
+          cd "${{ github.workspace }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add infra/telegram-userbot-worker/assets/mtgo-wasm.wasm.gz infra/telegram-userbot-worker/src/mtgo-wasm.wasm
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" = "feature/telegram-userbot-worker" ] && ! git diff --cached --quiet; then
+            git commit -m "Build patched MTProto WASM runtime asset"
+            git push origin HEAD:refs/heads/feature/telegram-userbot-worker
+          fi
+      - name: Validate Wrangler configuration
+        working-directory: infra/telegram-userbot-worker
+        run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker-dry-run"
