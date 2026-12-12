@@ -144,8 +144,15 @@ export class TelegramUserbotDO extends DurableObject {
     const client = mtgo.createClient({
       apiID, apiHash, sessionString, timeout: 60,
       onUpdate: (update) => {
+        const extracted = newMessages(update);
+        const updateType = String(update?._ || update?.constructorName || "unknown");
+        console.log("Telegram update received:", { updateType, extractedMessages: extracted.length });
+        this.status = { ...this.status, lastUpdateAt: Date.now(), lastUpdateType: updateType, lastUpdateMessages: extracted.length };
         const task = this.updateChain.then(() => this.handleUpdate(update));
-        this.updateChain = task.catch((error) => console.error("Telegram update failed:", error?.message || error));
+        this.updateChain = task.catch((error) => {
+          console.error("Telegram update handler failed:", { updateType, error: String(error?.message || error).slice(0, 300) });
+          this.status = { ...this.status, lastHandlerErrorAt: Date.now(), lastHandlerError: String(error?.message || error).slice(0, 300) };
+        });
         this.ctx.waitUntil(this.updateChain);
       },
     });
@@ -218,26 +225,32 @@ export class TelegramUserbotDO extends DurableObject {
 
   async handleUpdate(update) {
     if (!this.client) return;
+    const messages = newMessages(update);
+    let privateCandidates = 0;
+    let repliesSent = 0;
+    let repliesFailed = 0;
+    console.log("Telegram update processing:", { updateType: String(update?._ || update?.constructorName || "unknown"), extractedMessages: messages.length });
     for (const user of collectUsers(update)) {
       const id = text(user.id ?? user.user_id ?? user.userId);
       const accessHash = text(user.access_hash ?? user.accessHash);
       if (id && accessHash) this.userAccessHashes.set(id, accessHash);
     }
 
-    for (const message of newMessages(update)) {
+    for (const message of messages) {
       if (message.out === true || message._ === "messageService" || !message.message) continue;
       const fromId = senderId(message);
       const peer = message.peer_id ?? message.peerId;
       const peerUserId = text(peer?.user_id ?? peer?.userId);
       // Only one-to-one private messages are handled; groups and channels are ignored.
       if (!fromId || fromId !== peerUserId) continue;
+      privateCandidates++;
       let accessHash = this.userAccessHashes.get(fromId);
       if (!accessHash) {
         await this.refreshDialogUsers();
         accessHash = this.userAccessHashes.get(fromId);
       }
       if (!accessHash) {
-        console.warn("Skipping private Telegram message: sender access hash is unavailable.", { senderId: fromId, updateType: update?._ });
+        console.warn("Skipping private Telegram message: sender access hash is unavailable.");
         continue;
       }
       const messageId = Number(message.id);
@@ -252,12 +265,17 @@ export class TelegramUserbotDO extends DurableObject {
           throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
         }
         await this.client.sendMessageToUser(fromId, accessHash, answer.slice(0, 4000));
+        repliesSent++;
         await this.ctx.storage.put(key, { state: "sent", at: Date.now() });
       } catch (error) {
         await this.ctx.storage.delete(key);
-        console.error("Telegram auto-reply failed:", error?.message || error);
+        repliesFailed++;
+        console.error("Telegram auto-reply failed:", String(error?.message || error).slice(0, 300));
       }
     }
+    const diagnostics = { lastProcessedAt: Date.now(), lastProcessedMessages: messages.length, privateCandidates, repliesSent, repliesFailed };
+    this.status = { ...this.status, ...diagnostics };
+    console.log("Telegram update processing completed:", diagnostics);
   }
 
   async alarm() {
