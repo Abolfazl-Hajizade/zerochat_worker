@@ -1,0 +1,117 @@
+import fs from "node:fs";
+
+const file = process.argv[2];
+if (!file) throw new Error("Usage: node patch-mtgo-wasm.mjs <path-to-bridge.go>");
+let source = fs.readFileSync(file, "utf8");
+
+function replaceOnce(needle, replacement, label) {
+  const first = source.indexOf(needle);
+  if (first < 0 || source.indexOf(needle, first + needle.length) >= 0) {
+    throw new Error(`Expected exactly one occurrence of ${label}`);
+  }
+  source = source.slice(0, first) + replacement + source.slice(first + needle.length);
+}
+
+replaceOnce(
+  "import (\n",
+  "import (\n\t\"bytes\"\n\t\"strconv\"\n",
+  "import block",
+);
+
+replaceOnce(
+  `\tclient, err := telegram.NewClient(cfg.APIID, cfg.APIHash, &cfg)
+\tif err != nil {
+\t\treturn jsError(fmt.Errorf("createClient: %w", err))
+\t}
+
+\tid := nextClientID.Add(1)`,
+  `\tclient, err := telegram.NewClient(cfg.APIID, cfg.APIHash, &cfg)
+\tif err != nil {
+\t\treturn jsError(fmt.Errorf("createClient: %w", err))
+\t}
+
+\t// Expose MTProto push updates to JavaScript.
+\tif onUpdate := opts.Get("onUpdate"); onUpdate.Type() == js.TypeFunction {
+\t\tclient.OnUpdateReceived(func(_ *telegram.Client, updates tg.UpdatesClass) {
+\t\t\tdata, marshalErr := json.Marshal(updates)
+\t\t\tif marshalErr != nil {
+\t\t\t\treturn
+\t\t\t}
+\t\t\tfunc() {
+\t\t\t\tdefer func() { _ = recover() }()
+\t\t\t\tonUpdate.Invoke(jsonToJSValue(data))
+\t\t\t}()
+\t\t})
+\t}
+
+\tid := nextClientID.Add(1)`,
+  "createClient update callback insertion point",
+);
+
+replaceOnce(
+  `func jsValueToJSON(v js.Value) []byte {
+\ts := js.Global().Get("JSON").Call("stringify", v).String()
+\treturn []byte(s)
+}
+
+func jsonToJSValue(b []byte) js.Value {
+\treturn js.Global().Get("JSON").Call("parse", string(b))
+}`,
+  `func jsValueToJSON(v js.Value) []byte {
+\ts := js.Global().Get("JSON").Call("stringify", v).String()
+\tvar value any
+\tdecoder := json.NewDecoder(bytes.NewBufferString(s))
+\tdecoder.UseNumber()
+\tif decoder.Decode(&value) != nil {
+\t\treturn []byte(s)
+\t}
+\tnormalized, err := json.Marshal(normalizeLongJSON(value, false))
+\tif err != nil {
+\t\treturn []byte(s)
+\t}
+\treturn normalized
+}
+
+func jsonToJSValue(b []byte) js.Value {
+\tvar value any
+\tdecoder := json.NewDecoder(bytes.NewReader(b))
+\tdecoder.UseNumber()
+\tif decoder.Decode(&value) == nil {
+\t\tif normalized, err := json.Marshal(normalizeLongJSON(value, true)); err == nil {
+\t\t\tb = normalized
+\t\t}
+\t}
+\treturn js.Global().Get("JSON").Call("parse", string(b))
+}
+
+// Preserve Telegram int64 values across the JavaScript Number boundary.
+func normalizeLongJSON(value any, toJS bool) any {
+\tswitch v := value.(type) {
+\tcase map[string]any:
+\t\tfor key, item := range v {
+\t\t\tif key == "access_hash" || key == "random_id" || key == "reply_to_msg_id" {
+\t\t\t\tif toJS {
+\t\t\t\t\tif n, ok := item.(json.Number); ok {
+\t\t\t\t\t\tv[key] = n.String()
+\t\t\t\t\t\tcontinue
+\t\t\t\t\t}
+\t\t\t\t} else if s, ok := item.(string); ok {
+\t\t\t\t\tif _, err := strconv.ParseInt(s, 10, 64); err == nil {
+\t\t\t\t\t\tv[key] = json.Number(s)
+\t\t\t\t\t\tcontinue
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}
+\t\t\tv[key] = normalizeLongJSON(item, toJS)
+\t\t}
+\tcase []any:
+\t\tfor i, item := range v {
+\t\t\tv[i] = normalizeLongJSON(item, toJS)
+\t\t}
+\t}
+\treturn value
+}`,
+  "JSON bridge helper functions",
+);
+
+fs.writeFileSync(file, source);
