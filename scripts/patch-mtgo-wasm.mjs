@@ -82,6 +82,47 @@ replaceOnce(
 );
 
 replaceOnce(
+  `\t\t"resolvePhone":    js.FuncOf(jsRPC("contacts.resolvePhone", "")),`,
+  `\t\t"resolvePhone":    js.FuncOf(jsRPC("contacts.resolvePhone", "")),
+\t\t"sendMessageToUsername": js.FuncOf(func(this js.Value, args []js.Value) any {
+\t\t\tif len(args) < 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeString {
+\t\t\t\treturn newPromise(func(_, reject js.Value) {
+\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("sendMessageToUsername: username and message strings required")))
+\t\t\t\t})
+\t\t\t}
+\t\t\tusername, message := args[0].String(), args[1].String()
+\t\t\treturn newPromise(func(resolve, reject js.Value) {
+\t\t\t\tsafeGo(reject, func() {
+\t\t\t\t\tctx, cancel := context.WithTimeout(context.Background(), timeout)
+\t\t\t\t\tdefer cancel()
+\t\t\t\t\tpeer, err := client.ResolvePeer(ctx, username)
+\t\t\t\t\tif err != nil {
+\t\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("resolve peer: %w", err)))
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+\t\t\t\t\treq := &tg.MessagesSendMessageRequest{Peer: peer, Message: message, RandomID: client.RandomID()}
+\t\t\t\t\tresult, err := client.Raw().Invoke(ctx, req, func(r *tg.Reader) (tg.TLObject, error) {
+\t\t\t\t\t\treturn tg.ReadTLObject(r)
+\t\t\t\t\t})
+\t\t\t\t\tif err != nil {
+\t\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("messages.sendMessage: %w", err)))
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+\t\t\t\t\tpeerJSON, _ := json.Marshal(peer)
+\t\t\t\t\tresultJSON, err := json.Marshal(result)
+\t\t\t\t\tif err != nil {
+\t\t\t\t\t\treject.Invoke(jsError(fmt.Errorf("marshal send result: %w", err)))
+\t\t\t\t\t\treturn
+\t\t\t\t\t}
+\t\t\t\t\tpayload, _ := json.Marshal(map[string]any{"peer_type": fmt.Sprintf("%T", peer), "peer": json.RawMessage(peerJSON), "result": json.RawMessage(resultJSON)})
+\t\t\t\t\tresolve.Invoke(jsonToJSValue(payload))
+\t\t\t\t})
+\t\t\t})
+\t\t}),`,
+  "typed send method insertion point",
+);
+
+replaceOnce(
   `func jsValueToJSON(v js.Value) []byte {
 \ts := js.Global().Get("JSON").Call("stringify", v).String()
 \treturn []byte(s)

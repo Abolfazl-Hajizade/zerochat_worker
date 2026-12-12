@@ -181,30 +181,18 @@ export class TelegramUserbotDO extends DurableObject {
       throw new Error("MTProto peer resolver is unavailable in the deployed WASM bridge.");
     }
 
-    // Resolve through MTGo's own peer manager; do not hand-roll InputPeerUser.
-    const resolvedPeer = await this.client.resolvePeer("@zero_d4y");
+    const sendResult = await this.client.sendMessageToUsername("@zero_d4y", "hello");
+    const peer = sendResult?.peer || {};
     const diagnostics = {
-      resolver: "MTGo Client.ResolvePeer",
-      peerType: resolvedPeer?._ || resolvedPeer?.constructorName || typeof resolvedPeer,
-      peerKeys: resolvedPeer && typeof resolvedPeer === "object" ? Object.keys(resolvedPeer) : [],
-      userId: text(resolvedPeer?.user_id ?? resolvedPeer?.userId) || null,
-      hasAccessHash: resolvedPeer?.access_hash != null || resolvedPeer?.accessHash != null,
-      accessHashType: typeof (resolvedPeer?.access_hash ?? resolvedPeer?.accessHash),
+      resolver: "MTGo Client.ResolvePeer + typed MessagesSendMessageRequest",
+      peerType: sendResult?.peer_type || null,
+      peerKeys: peer && typeof peer === "object" ? Object.keys(peer) : [],
+      userId: text(peer?.user_id ?? peer?.userId) || null,
+      hasAccessHash: peer?.access_hash != null || peer?.accessHash != null,
+      accessHashType: typeof (peer?.access_hash ?? peer?.accessHash),
+      rpcResultType: sendResult?.result?._ || sendResult?.result?.constructorName || null,
     };
-    console.log("Telegram resolved peer via MTGo:", diagnostics);
-
-    if (!resolvedPeer || typeof resolvedPeer !== "object") {
-      throw new Error(JSON.stringify({ message: "MTGo peer resolver returned an invalid peer.", diagnostics }));
-    }
-    try {
-      await this.client.invoke("messages.sendMessage", {
-        peer: resolvedPeer,
-        message: "hello",
-        random_id: this.createRandomId(),
-      });
-    } catch (error) {
-      throw new Error(JSON.stringify({ message: String(error?.message || error), diagnostics }));
-    }
+    console.log("Telegram typed send completed:", diagnostics);
     return { sent: true, to: "@zero_d4y", message: "hello", targetUserId: diagnostics.userId, diagnostics };
   }
 
