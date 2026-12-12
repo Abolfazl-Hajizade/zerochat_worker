@@ -6,7 +6,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
-      const stub = env.TELEGRAM_USERBOT.getByName("personal-account-v2");
+      const stub = env.TELEGRAM_USERBOT.getByName("personal-account-v3");
       const status = await stub.fetch("https://userbot/status");
       const data = await status.json();
       return Response.json({ ok: true, service: "qubo-telegram-userbot-experiment", userbot: { connected: !!data.connected, phase: data.phase || "idle", privateMessagesEnabled: !!data.privateMessagesEnabled } });
@@ -20,7 +20,7 @@ export default {
       }
     }
     if (url.pathname === "/userbot/start" || url.pathname === "/userbot/status" || url.pathname === "/userbot/send-test") {
-      const stub = env.TELEGRAM_USERBOT.getByName("personal-account-v2");
+      const stub = env.TELEGRAM_USERBOT.getByName("personal-account-v3");
       const targetPath = url.pathname === "/userbot/start" ? "/start" : url.pathname === "/userbot/status" ? "/status" : "/send-test";
       const target = new URL(targetPath, url);
       return stub.fetch(new Request(target, { method: request.method, headers: request.headers }));
