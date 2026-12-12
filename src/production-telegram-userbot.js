@@ -97,16 +97,20 @@ export class TelegramUserbotDO extends DurableObject {
   async fetch(request) {
     const path = new URL(request.url).pathname;
     if (path === "/status" && request.method === "GET") return Response.json({ ok: true, ...this.status });
-    if (path !== "/start" || request.method !== "POST") return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+    if (!["/start", "/send-test"].includes(path) || request.method !== "POST") return Response.json({ ok: false, error: "not_found" }, { status: 404 });
     if (!this.env.ADMIN_SECRET || request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
       return new Response("Unauthorized", { status: 401 });
     }
     try {
       await this.start();
+      if (path === "/send-test") {
+        const result = await this.sendTestMessage();
+        return Response.json({ ok: true, ...result });
+      }
       return Response.json({ ok: true, ...this.status });
     } catch (error) {
-      this.status = { connected: false, phase: "error", error: String(error?.message || error).slice(0, 300) };
-      return Response.json({ ok: false, ...this.status }, { status: 503 });
+      console.error("Userbot request failed:", error?.message || error);
+      return Response.json({ ok: false, error: String(error?.message || error).slice(0, 300) }, { status: 503 });
     }
   }
 
@@ -152,6 +156,23 @@ export class TelegramUserbotDO extends DurableObject {
       privateMessagesEnabled: true,
     };
     await this.ctx.storage.setAlarm(Date.now() + 12 * 60 * 1000);
+  }
+
+  async sendTestMessage() {
+    if (!this.client || !this.status.connected) throw new Error("Telegram account is not connected.");
+    const resolved = await this.client.invoke("contacts.resolveUsername", { username: "zero_d4y" });
+    const peer = resolved?.peer;
+    const targetId = text(peer?.user_id ?? peer?.userId);
+    if (!targetId) throw new Error("Telegram username @zero_d4y did not resolve to a user.");
+    let target = (Array.isArray(resolved.users) ? resolved.users : []).find((user) => text(user.id) === targetId);
+    let accessHash = text(target?.access_hash ?? target?.accessHash);
+    if (!accessHash) accessHash = text(peer?.access_hash ?? peer?.accessHash);
+    if (!accessHash) throw new Error("Telegram resolved @zero_d4y but did not return its access hash.");
+    await this.client.sendMessage({
+      peer: { _: "inputPeerUser", user_id: Number(targetId), access_hash: accessHash },
+      message: "hello",
+    });
+    return { sent: true, to: "@zero_d4y", message: "hello", targetUserId: targetId };
   }
 
   async refreshDialogUsers() {
