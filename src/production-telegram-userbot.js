@@ -33,8 +33,24 @@ function newMessages(value, out = []) {
     return out;
   }
   const type = String(value._ || value.constructorName || "");
-  if ((type === "updateNewMessage" || type === "updateNewChannelMessage") && value.message) out.push(value.message);
+  if ((type === "updateNewMessage" || type === "updateNewChannelMessage") && value.message) {
+    out.push(value.message);
+  } else if (type === "updateShortMessage") {
+    // Telegram may deliver a private message without wrapping it in Updates.
+    out.push({
+      _: "message",
+      id: value.id,
+      message: value.message,
+      date: value.date,
+      out: value.out,
+      from_id: { _: "peerUser", user_id: value.user_id },
+      peer_id: { _: "peerUser", user_id: value.user_id },
+    });
+  } else if (type === "updateShort") {
+    newMessages(value.update, out);
+  }
   if (Array.isArray(value.updates)) for (const item of value.updates) newMessages(item, out);
+  if (value.update && typeof value.update === "object") newMessages(value.update, out);
   return out;
 }
 
@@ -53,6 +69,11 @@ function collectUsers(value, out = []) {
   if (Array.isArray(value.users)) {
     for (const user of value.users) {
       if (user && typeof user === "object") out.push(user);
+    }
+  }
+  if (Array.isArray(value.chats)) {
+    for (const chat of value.chats) {
+      if (chat && typeof chat === "object" && (chat._ === "user" || chat.access_hash != null)) out.push(chat);
     }
   }
   if (Array.isArray(value.updates)) {
@@ -121,6 +142,9 @@ export class TelegramUserbotDO extends DurableObject {
     const me = client.me();
     if (!me || me.is_bot) throw new Error("The configured Telegram session is not an authenticated personal account.");
 
+    // Seed user access hashes from the account's existing private dialogs.
+    await this.refreshDialogUsers();
+
     this.status = {
       connected: true,
       phase: "connected",
@@ -128,6 +152,26 @@ export class TelegramUserbotDO extends DurableObject {
       privateMessagesEnabled: true,
     };
     await this.ctx.storage.setAlarm(Date.now() + 12 * 60 * 1000);
+  }
+
+  async refreshDialogUsers() {
+    if (!this.client) return;
+    try {
+      const dialogs = await this.client.invoke("messages.getDialogs", {
+        offset_date: 0,
+        offset_id: 0,
+        offset_peer: { _: "inputPeerEmpty" },
+        limit: 100,
+        hash: 0,
+      });
+      for (const user of collectUsers(dialogs)) {
+        const id = text(user.id ?? user.user_id ?? user.userId);
+        const accessHash = text(user.access_hash ?? user.accessHash);
+        if (id && accessHash) this.userAccessHashes.set(id, accessHash);
+      }
+    } catch (error) {
+      console.warn("Could not preload Telegram dialog users:", error?.message || error);
+    }
   }
 
   async handleUpdate(update) {
@@ -145,9 +189,13 @@ export class TelegramUserbotDO extends DurableObject {
       const peerUserId = text(peer?.user_id ?? peer?.userId);
       // Only one-to-one private messages are handled; groups and channels are ignored.
       if (!fromId || fromId !== peerUserId) continue;
-      const accessHash = this.userAccessHashes.get(fromId);
+      let accessHash = this.userAccessHashes.get(fromId);
       if (!accessHash) {
-        console.warn("Skipping private Telegram message: sender access hash is unavailable.");
+        await this.refreshDialogUsers();
+        accessHash = this.userAccessHashes.get(fromId);
+      }
+      if (!accessHash) {
+        console.warn("Skipping private Telegram message: sender access hash is unavailable.", { senderId: fromId, updateType: update?._ });
         continue;
       }
       const messageId = Number(message.id);
