@@ -157,25 +157,7 @@ export class TelegramUserbotDO extends DurableObject {
       if (await this.ctx.storage.get(key)) continue;
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
       try {
-        const prompt = String(message.message).trim().slice(0, 6000);
-        if (!prompt || !this.env.GROQ_API_KEY) throw new Error("AI reply service is unavailable.");
-        const ai = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-          method: "POST",
-          headers: { authorization: "Bearer " + this.env.GROQ_API_KEY, "content-type": "application/json" },
-          body: JSON.stringify({
-            model: this.env.GROQ_MODEL || "llama-3.3-70b-versatile",
-            messages: [
-              { role: "system", content: "You are a helpful, concise Telegram personal assistant. Reply in the same language as the incoming message. Do not claim to be the account owner. Keep the answer appropriate for a private chat." },
-              { role: "user", content: prompt },
-            ],
-            temperature: 0.6,
-            max_tokens: 700,
-          }),
-        });
-        if (!ai.ok) throw new Error("AI provider HTTP " + ai.status);
-        const data = await ai.json();
-        const answer = String(data.choices?.[0]?.message?.content || "").trim();
-        if (!answer) throw new Error("AI provider returned an empty answer.");
+        const answer = "hello";
         await this.client.sendMessage({
           peer: { _: "inputPeerUser", user_id: Number(fromId), access_hash: accessHash },
           message: answer.slice(0, 4000),
