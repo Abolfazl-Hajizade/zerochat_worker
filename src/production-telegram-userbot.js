@@ -343,7 +343,23 @@ export class TelegramUserbotDO extends DurableObject {
       } catch (error) {
         await this.ctx.storage.delete(key);
         repliesFailed++;
-        console.error("Telegram auto-reply failed:", String(error?.message || error).slice(0, 300));
+        const rawError = String(error?.message || error);
+        const safeError = rawError
+          .replace(/@[A-Za-z0-9_]{3,}/g, "@[redacted]")
+          .replace(/\b\d{5,}\b/g, "[redacted-number]")
+          .replace(/[A-Fa-f0-9]{24,}/g, "[redacted-token]")
+          .replace(/(?:session|access_hash|api_hash|token|secret)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+          .slice(0, 240);
+        const errorName = String(error?.name || "Error").slice(0, 60);
+        const errorCode = String(error?.code || error?.error_code || "").slice(0, 60);
+        this.status = {
+          ...this.status,
+          lastAutoReplyErrorAt: Date.now(),
+          lastAutoReplyErrorName: errorName,
+          lastAutoReplyErrorCode: errorCode || null,
+          lastAutoReplyError: safeError,
+        };
+        console.error("Telegram auto-reply failed:", { name: errorName, code: errorCode || null, message: safeError });
       }
     }
     const privateIncomingEvent = updateDiagnostics.privateIncomingEvent === true;
