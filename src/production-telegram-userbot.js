@@ -154,6 +154,8 @@ export class TelegramUserbotDO extends DurableObject {
           messageTypes: Array.isArray(goDiagnostics?.messageTypes) ? goDiagnostics.messageTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
           messagePeerTypes: Array.isArray(goDiagnostics?.messagePeerTypes) ? goDiagnostics.messagePeerTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
           messageOutFlags: Array.isArray(goDiagnostics?.messageOutFlags) ? goDiagnostics.messageOutFlags.slice(0, 20).map((v) => v === true) : [],
+          messageTextLengths: Array.isArray(goDiagnostics?.messageTextLengths) ? goDiagnostics.messageTextLengths.slice(0, 20).map((v) => Number.isSafeInteger(v) ? v : -1) : [],
+          messageMediaTypes: Array.isArray(goDiagnostics?.messageMediaTypes) ? goDiagnostics.messageMediaTypes.slice(0, 20).map((v) => String(v).slice(0, 120)) : [],
         };
         const eventCounts = { privateIncoming: 0, privateOutgoing: 0, group: 0, channel: 0, unknown: 0 };
         for (let i = 0; i < safeGoDiagnostics.messagePeerTypes.length; i++) {
@@ -188,6 +190,8 @@ export class TelegramUserbotDO extends DurableObject {
             lastPrivateIncomingExtractedMessages: extracted.length,
             lastPrivateIncomingPeerTypes: safeGoDiagnostics.messagePeerTypes,
             lastPrivateIncomingOutFlags: safeGoDiagnostics.messageOutFlags,
+            lastPrivateIncomingTextLengths: safeGoDiagnostics.messageTextLengths,
+            lastPrivateIncomingMediaTypes: safeGoDiagnostics.messageMediaTypes,
           } : {}),
           lastUpdateAt: Date.now(),
           lastUpdateType: updateType,
@@ -199,6 +203,8 @@ export class TelegramUserbotDO extends DurableObject {
           lastUpdateMessageTypes: safeGoDiagnostics.messageTypes,
           lastUpdateMessagePeerTypes: safeGoDiagnostics.messagePeerTypes,
           lastUpdateMessageOutFlags: safeGoDiagnostics.messageOutFlags,
+          lastUpdateMessageTextLengths: safeGoDiagnostics.messageTextLengths,
+          lastUpdateMessageMediaTypes: safeGoDiagnostics.messageMediaTypes,
           lastUpdatePrivateIncoming: eventCounts.privateIncoming,
           lastUpdatePrivateOutgoing: eventCounts.privateOutgoing,
           lastUpdateGroupMessages: eventCounts.group,
