@@ -351,6 +351,8 @@ export class TelegramUserbotDO extends DurableObject {
       const key = "handled:" + fromId + ":" + messageId;
       if (await this.ctx.storage.get(key)) { skipCounts.duplicate++; continue; }
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
+      const sendAttemptAt = Date.now();
+      this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
         const answer = "hello";
         if (typeof this.client.sendMessageToUser !== "function") {
@@ -358,6 +360,7 @@ export class TelegramUserbotDO extends DurableObject {
         }
         await this.client.sendMessageToUser(fromId, accessHash, answer.slice(0, 4000));
         repliesSent++;
+        this.status = { ...this.status, lastAutoReplySucceededAt: Date.now(), lastAutoReplyStage: "completed" };
         await this.ctx.storage.put(key, { state: "sent", at: Date.now() });
       } catch (error) {
         await this.ctx.storage.delete(key);
@@ -371,14 +374,19 @@ export class TelegramUserbotDO extends DurableObject {
           .slice(0, 240);
         const errorName = String(error?.name || "Error").slice(0, 60);
         const errorCode = String(error?.code || error?.error_code || "").slice(0, 60);
+        const errorType = error === null ? "null" : Array.isArray(error) ? "array" : typeof error;
         this.status = {
           ...this.status,
+          lastAutoReplyAttemptAt: sendAttemptAt,
+          lastAutoReplyStage: "sendMessageToUser",
+          autoReplyErrorCount: (this.status.autoReplyErrorCount || 0) + 1,
           lastAutoReplyErrorAt: Date.now(),
           lastAutoReplyErrorName: errorName,
+          lastAutoReplyErrorType: errorType,
           lastAutoReplyErrorCode: errorCode || null,
           lastAutoReplyError: safeError,
         };
-        console.error("Telegram auto-reply failed:", { name: errorName, code: errorCode || null, message: safeError });
+        console.error("Telegram auto-reply failed:", { name: errorName, type: errorType, code: errorCode || null, message: safeError });
       }
     }
     const privateIncomingEvent = updateDiagnostics.privateIncomingEvent === true;
