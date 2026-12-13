@@ -210,6 +210,31 @@ export class TelegramUserbotDO extends DurableObject {
         return Response.json({ ok: false, error: "legacy_reset_failed" }, { status: 500 });
       }
     }
+    if (path === "/migrate-legacy") {
+      const alreadyDone = await this.ctx.storage.get("legacyInstancesReset");
+      if (alreadyDone === true) return Response.json({ ok: true, alreadyDone: true });
+      const names = ["personal-account", "personal-account-v2", "personal-account-v3"];
+      const results = [];
+      for (const name of names) {
+        try {
+          const legacy = this.env.TELEGRAM_USERBOT.getByName(name);
+          const response = await legacy.fetch(new Request("https://userbot/reset", {
+            method: "POST",
+            headers: { authorization: "Bearer " + this.env.ADMIN_SECRET },
+          }));
+          const payload = await response.json().catch(() => ({}));
+          results.push({ name, ok: response.ok, result: payload });
+        } catch (error) {
+          results.push({ name, ok: false, error: String(error?.message || error).slice(0, 200) });
+        }
+      }
+      if (!results.every((item) => item.ok)) {
+        return Response.json({ ok: false, results }, { status: 503 });
+      }
+      await this.ctx.storage.put("legacyInstancesReset", true);
+      return Response.json({ ok: true, alreadyDone: false, results });
+    }
+
     if (!this.env.ADMIN_SECRET || request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
       return new Response("Unauthorized", { status: 401 });
     }
