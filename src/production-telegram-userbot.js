@@ -135,6 +135,31 @@ function dialogPeerInput(peer, userHashes, channelHashes) {
   return null;
 }
 
+
+function toSafeStatusValue(value, seen = new WeakSet(), depth = 0) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value.slice(0, 2000);
+  if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+  if (typeof value === "boolean") return value;
+  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "function" || typeof value === "symbol") return String(value);
+  if (depth >= 5) return "[depth-limited]";
+  if (typeof value === "object") {
+    if (seen.has(value)) return "[circular]";
+    seen.add(value);
+    if (value instanceof Error) {
+      return { name: String(value.name || "Error"), message: String(value.message || "").slice(0, 500) };
+    }
+    if (Array.isArray(value)) return value.slice(0, 100).map((item) => toSafeStatusValue(item, seen, depth + 1));
+    const output = {};
+    for (const [key, item] of Object.entries(value).slice(0, 200)) {
+      output[String(key).slice(0, 120)] = toSafeStatusValue(item, seen, depth + 1);
+    }
+    return output;
+  }
+  return String(value);
+}
+
 export class TelegramUserbotDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -151,7 +176,15 @@ export class TelegramUserbotDO extends DurableObject {
 
   async fetch(request) {
     const path = new URL(request.url).pathname;
-    if (path === "/status" && request.method === "GET") return Response.json({ ok: true, ...this.status });
+    if (path === "/status" && request.method === "GET") {
+      try {
+        const safeStatus = toSafeStatusValue(this.status);
+        return Response.json({ ok: true, ...(safeStatus && typeof safeStatus === "object" && !Array.isArray(safeStatus) ? safeStatus : { status: safeStatus }) });
+      } catch (error) {
+        console.error("Status serialization failed:", String(error?.message || error).slice(0, 300));
+        return Response.json({ ok: false, phase: "status_serialization_error", error: "Status data could not be serialized." }, { status: 500 });
+      }
+    }
     if (!["/start", "/send-test"].includes(path) || request.method !== "POST") return Response.json({ ok: false, error: "not_found" }, { status: 404 });
     if (!this.env.ADMIN_SECRET || request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
       return new Response("Unauthorized", { status: 401 });
@@ -401,7 +434,7 @@ export class TelegramUserbotDO extends DurableObject {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
+        model: "qwen/qwen3.8-27b",
         messages: [
           {
             role: "system",
@@ -513,7 +546,7 @@ export class TelegramUserbotDO extends DurableObject {
       this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
         const answer = await this.generateAIReply(message.message);
-        this.status = { ...this.status, lastAIReplyGeneratedAt: Date.now(), lastAIProvider: "groq", lastAIModel: "llama-3.3-70b-versatile" };
+        this.status = { ...this.status, lastAIReplyGeneratedAt: Date.now(), lastAIProvider: "groq", lastAIModel: "qwen/qwen3.8-27b" };
         if (typeof this.client.sendMessageToUser !== "function") {
           throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
         }
