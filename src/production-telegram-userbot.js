@@ -423,40 +423,6 @@ export class TelegramUserbotDO extends DurableObject {
   }
 
 
-  async generateAIReply(incomingText) {
-    const apiKey = this.env.GROQ_API_KEY;
-    if (!apiKey) throw new Error("GROQ_API_KEY secret is not configured.");
-
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "authorization": "Bearer " + apiKey,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "qwen/qwen3.8-27b",
-        messages: [
-          {
-            role: "system",
-            content: "You are a helpful, natural Telegram chat assistant. Reply directly to the user's latest message in the same language. Keep replies concise and conversational. Do not claim to be human, do not invent facts, and ask a brief clarifying question when needed.",
-          },
-          { role: "user", content: String(incomingText).slice(0, 6000) },
-        ],
-        temperature: 0.7,
-        max_tokens: 300,
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error("Groq API request failed (" + response.status + "): " + body.slice(0, 300));
-    }
-    const data = await response.json();
-    const answer = String(data?.choices?.[0]?.message?.content || "").trim();
-    if (!answer) throw new Error("Groq returned an empty reply.");
-    return answer.slice(0, 4000);
-  }
 
   async handleUpdate(update, updateDiagnostics = {}) {
     if (!this.client) return;
@@ -545,8 +511,7 @@ export class TelegramUserbotDO extends DurableObject {
       const sendAttemptAt = Date.now();
       this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
-        const answer = await this.generateAIReply(message.message);
-        this.status = { ...this.status, lastAIReplyGeneratedAt: Date.now(), lastAIProvider: "groq", lastAIModel: "qwen/qwen3.8-27b" };
+        const answer = "hello";
         if (typeof this.client.sendMessageToUser !== "function") {
           throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
         }
