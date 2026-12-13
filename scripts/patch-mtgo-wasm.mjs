@@ -81,7 +81,38 @@ replaceOnce(
 \t\t\t\t\tresolve.Invoke(jsonToJSValue(data))
 \t\t\t\t})
 \t\t\t})
-\t\t}),`,
+\t\t}),
+\\t\\t"resolvePeerById": js.FuncOf(func(this js.Value, args []js.Value) any {
+\\t\\t\\tif len(args) < 1 || args[0].Type() != js.TypeString {
+\\t\\t\\t\\treturn newPromise(func(_, reject js.Value) {
+\\t\\t\\t\\t\\treject.Invoke(jsError(fmt.Errorf("resolvePeerById: numeric user id string required")))
+\\t\\t\\t\\t})
+\\t\\t\\t}
+\\t\\t\\tuserID, err := strconv.ParseInt(args[0].String(), 10, 64)
+\\t\\t\\tif err != nil || userID <= 0 {
+\\t\\t\\t\\treturn newPromise(func(_, reject js.Value) {
+\\t\\t\\t\\t\\treject.Invoke(jsError(fmt.Errorf("resolvePeerById: invalid Telegram user id")))
+\\t\\t\\t\\t})
+\\t\\t\\t}
+\\t\\t\\treturn newPromise(func(resolve, reject js.Value) {
+\\t\\t\\t\\tsafeGo(reject, func() {
+\\t\\t\\t\\t\\tctx, cancel := context.WithTimeout(context.Background(), timeout)
+\\t\\t\\t\\t\\tdefer cancel()
+\\t\\t\\t\\t\\t// Numeric resolution uses MTGo's peer cache, persistence, and Telegram-side fallbacks.
+\\t\\t\\t\\t\\tpeer, err := client.ResolvePeer(ctx, userID)
+\\t\\t\\t\\t\\tif err != nil {
+\\t\\t\\t\\t\\t\\treject.Invoke(jsError(err))
+\\t\\t\\t\\t\\t\\treturn
+\\t\\t\\t\\t\\t}
+\\t\\t\\t\\t\\tdata, err := json.Marshal(peer)
+\\t\\t\\t\\t\\tif err != nil {
+\\t\\t\\t\\t\\t\\treject.Invoke(jsError(err))
+\\t\\t\\t\\t\\t\\treturn
+\\t\\t\\t\\t\\t}
+\\t\\t\\t\\t\\tresolve.Invoke(jsonToJSValue(data))
+\\t\\t\\t\\t})
+\\t\\t\\t})
+\\t\\t}),`,
   "resolvePeer bridge insertion point",
 );
 
