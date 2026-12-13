@@ -95,6 +95,44 @@ function collectUsers(value, out = []) {
   return out;
 }
 
+function collectChannels(value, out = []) {
+  if (!value || typeof value !== "object") return out;
+  if (Array.isArray(value)) {
+    for (const item of value) collectChannels(item, out);
+    return out;
+  }
+  if (Array.isArray(value.chats)) {
+    for (const chat of value.chats) {
+      const type = String(chat?._ || chat?.constructorName || "").toLowerCase();
+      if (type === "channel" && chat.access_hash != null) out.push(chat);
+    }
+  }
+  if (Array.isArray(value.updates)) {
+    for (const item of value.updates) collectChannels(item, out);
+  }
+  if (value.update && typeof value.update === "object") collectChannels(value.update, out);
+  return out;
+}
+
+function dialogPeerInput(peer, userHashes, channelHashes) {
+  const type = String(peer?._ || peer?.constructorName || "").toLowerCase();
+  if (type === "peeruser") {
+    const id = text(peer.user_id ?? peer.userId);
+    const accessHash = userHashes.get(id);
+    return id && accessHash ? { _: "inputPeerUser", user_id: id, access_hash: accessHash } : null;
+  }
+  if (type === "peerchat") {
+    const id = text(peer.chat_id ?? peer.chatId);
+    return id ? { _: "inputPeerChat", chat_id: id } : null;
+  }
+  if (type === "peerchannel") {
+    const id = text(peer.channel_id ?? peer.channelId);
+    const accessHash = channelHashes.get(id);
+    return id && accessHash ? { _: "inputPeerChannel", channel_id: id, access_hash: accessHash } : null;
+  }
+  return null;
+}
+
 export class TelegramUserbotDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -102,6 +140,8 @@ export class TelegramUserbotDO extends DurableObject {
     this.env = env;
     this.client = null;
     this.userAccessHashes = new Map();
+    this.channelAccessHashes = new Map();
+    this.dialogRefreshPromise = null;
     this.starting = null;
     this.updateChain = Promise.resolve();
     this.status = { connected: false, phase: "idle" };
@@ -281,21 +321,69 @@ export class TelegramUserbotDO extends DurableObject {
 
   async refreshDialogUsers() {
     if (!this.client) return;
-    try {
-      const dialogs = await this.client.invoke("messages.getDialogs", {
-        offset_date: 0,
-        offset_id: 0,
-        offset_peer: { _: "inputPeerEmpty" },
-        limit: 100,
-        hash: 0,
-      });
-      for (const user of collectUsers(dialogs)) {
-        const id = text(user.id ?? user.user_id ?? user.userId);
-        const accessHash = text(user.access_hash ?? user.accessHash);
-        if (id && accessHash) this.userAccessHashes.set(id, accessHash);
+    if (this.dialogRefreshPromise) return this.dialogRefreshPromise;
+    this.dialogRefreshPromise = (async () => {
+      let pagesFetched = 0;
+      const seenCursors = new Set();
+      let offsetDate = 0;
+      let offsetId = 0;
+      let offsetPeer = { _: "inputPeerEmpty" };
+      try {
+        // Fetch up to 20 pages (2,000 dialogs), advancing with Telegram's
+        // required offset_date / offset_id / offset_peer cursor tuple.
+        for (let page = 0; page < 20; page++) {
+          const result = await this.client.invoke("messages.getDialogs", {
+            offset_date: offsetDate,
+            offset_id: offsetId,
+            offset_peer: offsetPeer,
+            limit: 100,
+            hash: 0,
+          });
+          pagesFetched++;
+          for (const user of collectUsers(result)) {
+            const id = text(user.id ?? user.user_id ?? user.userId);
+            const accessHash = text(user.access_hash ?? user.accessHash);
+            if (id && accessHash) this.userAccessHashes.set(id, accessHash);
+          }
+          for (const channel of collectChannels(result)) {
+            const id = text(channel.id ?? channel.channel_id ?? channel.channelId);
+            const accessHash = text(channel.access_hash ?? channel.accessHash);
+            if (id && accessHash) this.channelAccessHashes.set(id, accessHash);
+          }
+          const pageDialogs = Array.isArray(result?.dialogs) ? result.dialogs : [];
+          if (pageDialogs.length < 100) break;
+          const lastDialog = pageDialogs[pageDialogs.length - 1];
+          const nextOffsetId = Number(lastDialog?.top_message ?? lastDialog?.topMessage);
+          if (!Number.isSafeInteger(nextOffsetId) || nextOffsetId <= 0) break;
+          const nextOffsetPeer = dialogPeerInput(lastDialog?.peer, this.userAccessHashes, this.channelAccessHashes);
+          if (!nextOffsetPeer) break;
+          const pageMessages = Array.isArray(result?.messages) ? result.messages : [];
+          const topMessage = pageMessages.find((message) => Number(message?.id) === nextOffsetId);
+          const nextOffsetDate = Number(topMessage?.date);
+          if (!Number.isSafeInteger(nextOffsetDate) || nextOffsetDate <= 0) break;
+          const cursor = [JSON.stringify(nextOffsetPeer), nextOffsetId, nextOffsetDate].join(":");
+          if (seenCursors.has(cursor)) break;
+          seenCursors.add(cursor);
+          offsetPeer = nextOffsetPeer;
+          offsetId = nextOffsetId;
+          offsetDate = nextOffsetDate;
+        }
+      } catch (error) {
+        console.warn("Could not fully preload Telegram dialog users:", error?.message || error);
+      } finally {
+        this.status = {
+          ...this.status,
+          dialogPagesFetched: pagesFetched,
+          dialogUsersCached: this.userAccessHashes.size,
+          dialogChannelsCached: this.channelAccessHashes.size,
+          dialogRefreshAt: Date.now(),
+        };
       }
-    } catch (error) {
-      console.warn("Could not preload Telegram dialog users:", error?.message || error);
+    })();
+    try {
+      await this.dialogRefreshPromise;
+    } finally {
+      this.dialogRefreshPromise = null;
     }
   }
 
