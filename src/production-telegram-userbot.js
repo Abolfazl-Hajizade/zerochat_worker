@@ -60,24 +60,37 @@ function senderId(message) {
   return text(from?.user_id ?? from?.userId ?? from?.id);
 }
 
+function isTelegramUser(value) {
+  if (!value || typeof value !== "object") return false;
+  const type = String(value._ || value.constructorName || "");
+  return type === "user";
+}
+
 function collectUsers(value, out = []) {
   if (!value || typeof value !== "object") return out;
   if (Array.isArray(value)) {
     for (const item of value) collectUsers(item, out);
     return out;
   }
+  // The TL "users" vector contains users; still verify the discriminator
+  // so a malformed or mixed vector cannot seed a non-user access hash.
   if (Array.isArray(value.users)) {
     for (const user of value.users) {
-      if (user && typeof user === "object") out.push(user);
+      if (isTelegramUser(user)) out.push(user);
     }
   }
+  // Telegram's "chats" vector may contain basic groups, channels, and
+  // occasionally users. Never treat a channel's access_hash as a user hash.
   if (Array.isArray(value.chats)) {
     for (const chat of value.chats) {
-      if (chat && typeof chat === "object" && (chat._ === "user" || chat.access_hash != null)) out.push(chat);
+      if (isTelegramUser(chat)) out.push(chat);
     }
   }
   if (Array.isArray(value.updates)) {
     for (const item of value.updates) collectUsers(item, out);
+  }
+  if (value.update && typeof value.update === "object") {
+    collectUsers(value.update, out);
   }
   return out;
 }
