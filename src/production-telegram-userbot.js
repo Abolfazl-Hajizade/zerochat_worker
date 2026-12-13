@@ -428,9 +428,38 @@ export class TelegramUserbotDO extends DurableObject {
         await this.refreshDialogUsers();
         accessHash = this.userAccessHashes.get(fromId);
       }
+      // A private incoming update can identify the sender by numeric user ID
+      // without including a full User object/access_hash. Ask MTGo's peer
+      // resolver to complete the peer using its cache, persistence, and RPC fallbacks.
+      if (!accessHash && typeof this.client.resolvePeerById === "function") {
+        try {
+          const resolvedPeer = await this.client.resolvePeerById(fromId);
+          const resolvedUserId = text(resolvedPeer?.user_id ?? resolvedPeer?.userId);
+          const resolvedAccessHash = text(resolvedPeer?.access_hash ?? resolvedPeer?.accessHash);
+          if (resolvedUserId === fromId && resolvedAccessHash) {
+            accessHash = resolvedAccessHash;
+            this.userAccessHashes.set(fromId, accessHash);
+            this.status = {
+              ...this.status,
+              lastPeerResolveSucceeded: true,
+              lastPeerResolvePeerType: "InputPeerUser",
+              peerResolveSuccessCount: (this.status.peerResolveSuccessCount || 0) + 1,
+            };
+          } else {
+            this.status = { ...this.status, lastPeerResolveSucceeded: false, lastPeerResolvePeerType: "unexpected_peer_shape" };
+          }
+        } catch (error) {
+          this.status = {
+            ...this.status,
+            lastPeerResolveSucceeded: false,
+            lastPeerResolveErrorName: String(error?.name || "Error").slice(0, 60),
+            peerResolveFailureCount: (this.status.peerResolveFailureCount || 0) + 1,
+          };
+        }
+      }
       if (!accessHash) {
         skipCounts.missingAccessHash++;
-        console.warn("Skipping private Telegram message: sender access hash is unavailable.");
+        console.warn("Skipping private Telegram message: sender access hash is unavailable after dialog refresh and numeric peer resolution.");
         continue;
       }
       const messageId = Number(message.id);
