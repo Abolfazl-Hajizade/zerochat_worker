@@ -185,7 +185,31 @@ export class TelegramUserbotDO extends DurableObject {
         return Response.json({ ok: false, phase: "status_serialization_error", error: "Status data could not be serialized." }, { status: 500 });
       }
     }
-    if (!["/start", "/send-test"].includes(path) || request.method !== "POST") return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+    if (!["/start", "/send-test", "/reset"].includes(path) || request.method !== "POST") return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+    if (!this.env.ADMIN_SECRET || request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+    if (path === "/reset") {
+      try {
+        if (this.client) {
+          try { await this.client.disconnect(); } catch (error) {
+            console.error("Legacy Telegram disconnect failed:", String(error?.message || error).slice(0, 200));
+          }
+        }
+        this.client = null;
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        this.userAccessHashes.clear();
+        this.channelAccessHashes.clear();
+        this.dialogRefreshPromise = null;
+        this.updateChain = Promise.resolve();
+        this.status = { connected: false, phase: "reset", legacyDataCleared: true };
+        return Response.json({ ok: true, phase: "reset", legacyDataCleared: true });
+      } catch (error) {
+        console.error("Legacy Durable Object reset failed:", String(error?.message || error).slice(0, 300));
+        return Response.json({ ok: false, error: "legacy_reset_failed" }, { status: 500 });
+      }
+    }
     if (!this.env.ADMIN_SECRET || request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
       return new Response("Unauthorized", { status: 401 });
     }
