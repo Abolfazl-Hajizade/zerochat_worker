@@ -172,6 +172,8 @@ func updateDiagnostics(updates tg.UpdatesClass) map[string]any {
 	messageTypes := make([]string, 0)
 	peerTypes := make([]string, 0)
 	outFlags := make([]bool, 0)
+	textLengths := make([]int, 0)
+	mediaTypes := make([]string, 0)
 	addMessage := func(message tg.MessageClass) {
 		if message == nil { return }
 		messageTypes = append(messageTypes, fmt.Sprintf("%T", message))
@@ -179,10 +181,14 @@ func updateDiagnostics(updates tg.UpdatesClass) map[string]any {
 		if !ok {
 			peerTypes = append(peerTypes, "unknown")
 			outFlags = append(outFlags, false)
+			textLengths = append(textLengths, -1)
+			mediaTypes = append(mediaTypes, "unknown")
 			return
 		}
 		if concrete.PeerID == nil { peerTypes = append(peerTypes, "unknown") } else { peerTypes = append(peerTypes, fmt.Sprintf("%T", concrete.PeerID)) }
 		outFlags = append(outFlags, concrete.Out)
+		textLengths = append(textLengths, len([]rune(concrete.Message)))
+		if concrete.Media == nil { mediaTypes = append(mediaTypes, "none") } else { mediaTypes = append(mediaTypes, fmt.Sprintf("%T", concrete.Media)) }
 	}
 	addUpdate := func(item tg.UpdateClass) {
 		if item == nil { return }
@@ -218,6 +224,8 @@ func updateDiagnostics(updates tg.UpdatesClass) map[string]any {
 		"messageTypes": messageTypes,
 		"messagePeerTypes": peerTypes,
 		"messageOutFlags": outFlags,
+		"messageTextLengths": textLengths,
+		"messageMediaTypes": mediaTypes,
 	}
 }
 func marshalTLUpdateJSON(value any) ([]byte, error) {
