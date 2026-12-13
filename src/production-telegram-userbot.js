@@ -561,6 +561,7 @@ export class TelegramUserbotDO extends DurableObject {
       this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
         const answer = "hello";
+        await new Promise((resolve) => setTimeout(resolve, 7000));
         if (typeof this.client.sendMessageToUser !== "function") {
           throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
         }
