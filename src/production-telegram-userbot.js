@@ -3,6 +3,8 @@ import "./wasm_exec.js";
 import wasmModule from "./mtgo-wasm.wasm";
 
 let runtimePromise;
+// Auto-reply is restricted to the explicitly approved Telegram user @zero_d4y.
+const AUTO_REPLY_ALLOWED_USER_ID = "319795996";
 
 async function loadMtgoRuntime() {
   if (!runtimePromise) {
@@ -400,6 +402,7 @@ export class TelegramUserbotDO extends DurableObject {
       missingSender: 0,
       missingOrNonPrivatePeer: 0,
       senderPeerMismatch: 0,
+      senderNotAllowed: 0,
       missingAccessHash: 0,
       invalidMessageId: 0,
       duplicate: 0,
@@ -422,6 +425,8 @@ export class TelegramUserbotDO extends DurableObject {
       // Only one-to-one private messages are handled; groups and channels are ignored.
       if (!peerUserId) { skipCounts.missingOrNonPrivatePeer++; continue; }
       if (fromId !== peerUserId) { skipCounts.senderPeerMismatch++; continue; }
+      // Hard allowlist: never resolve or reply to any other private account.
+      if (fromId !== AUTO_REPLY_ALLOWED_USER_ID) { skipCounts.senderNotAllowed++; continue; }
       privateCandidates++;
       let accessHash = this.userAccessHashes.get(fromId);
       if (!accessHash) {
