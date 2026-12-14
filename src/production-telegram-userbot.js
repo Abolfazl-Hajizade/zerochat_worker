@@ -32,6 +32,26 @@ async function generateAIReply(env, incomingText, history = []) {
   if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("Groq request timed out"), 12000);
+  const messages = [
+    {
+      role: "system",
+      content: "Write natural Telegram replies in the voice and casual style of the account owner, as if composing an ordinary personal chat message. Match the incoming message's language, tone, vocabulary, and level of formality; for Persian, use fluent, everyday conversational Persian rather than formal or robotic wording. Keep replies concise, warm, context-aware, and human-sounding. Avoid generic assistant phrasing, AI-style disclaimers, unnecessary explanations, and announcing that you are an AI or bot. Respond directly to what was said. Do not invent personal experiences, facts, plans, promises, or actions on the account owner's behalf; when context is missing, keep the reply neutral and brief.",
+    },
+    ...history.slice(-10).map((item) => ({
+      role: item.role === "assistant" ? "assistant" : "user",
+      content: String(item.content || "").slice(0, 1500),
+    })),
+    ...(history.length ? [] : [{ role: "user", content: String(incomingText).slice(0, 6000) }]),
+  ];
+  const historyMessages = messages.slice(1);
+  console.log(JSON.stringify({
+    event: "groq_request_prepared",
+    historyMessagesSent: historyMessages.length,
+    userMessagesSent: historyMessages.filter((item) => item.role === "user").length,
+    assistantMessagesSent: historyMessages.filter((item) => item.role === "assistant").length,
+    historyCharactersSent: historyMessages.reduce((total, item) => total + item.content.length, 0),
+    usedIncomingMessageFallback: history.length === 0,
+  }));
   try {
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
@@ -41,17 +61,7 @@ async function generateAIReply(env, incomingText, history = []) {
       },
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
-        messages: [
-          {
-            role: "system",
-            content: "Write natural Telegram replies in the voice and casual style of the account owner, as if composing an ordinary personal chat message. Match the incoming message's language, tone, vocabulary, and level of formality; for Persian, use fluent, everyday conversational Persian rather than formal or robotic wording. Keep replies concise, warm, context-aware, and human-sounding. Avoid generic assistant phrasing, AI-style disclaimers, unnecessary explanations, and announcing that you are an AI or bot. Respond directly to what was said. Do not invent personal experiences, facts, plans, promises, or actions on the account owner's behalf; when context is missing, keep the reply neutral and brief.",
-          },
-          ...history.slice(-10).map((item) => ({
-            role: item.role === "assistant" ? "assistant" : "user",
-            content: String(item.content || "").slice(0, 1500),
-          })),
-          ...(history.length ? [] : [{ role: "user", content: String(incomingText).slice(0, 6000) }]),
-        ],
+        messages,
         max_completion_tokens: 300,
         temperature: 0.7,
       }),
@@ -64,6 +74,7 @@ async function generateAIReply(env, incomingText, history = []) {
     const payload = await response.json();
     const answer = payload?.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("Groq returned an empty reply.");
+    console.log(JSON.stringify({ event: "groq_reply_received", historyMessagesSent: historyMessages.length }));
     return answer.trim().slice(0, 4000);
   } finally {
     clearTimeout(timeout);
@@ -522,7 +533,12 @@ export class TelegramUserbotDO extends DurableObject {
 
   async loadConversationHistory(userId, accessHash, currentMessage, currentMessageId) {
     const fallback = [{ role: "user", content: String(currentMessage).slice(0, 1500) }];
-    if (!this.client || typeof this.client.invoke !== "function") return fallback;
+    if (!this.client || typeof this.client.invoke !== "function") {
+      const diagnostic = { event: "telegram_history_unavailable", source: "fallback", historyMessages: 1, reason: "client_unavailable" };
+      this.status = { ...this.status, lastConversationHistoryAt: Date.now(), lastConversationHistorySource: "fallback", lastConversationHistoryCount: 1 };
+      console.warn(JSON.stringify(diagnostic));
+      return fallback;
+    }
     try {
       const result = await this.client.invoke("messages.getHistory", {
         peer: { _: "inputPeerUser", user_id: userId, access_hash: accessHash },
@@ -544,7 +560,8 @@ export class TelegramUserbotDO extends DurableObject {
         }))
         .sort((a, b) => a.id - b.id);
       const currentId = Number(currentMessageId) || 0;
-      if (!currentId || !mapped.some((item) => item.id === currentId)) {
+      const includesCurrentMessage = Boolean(currentId && mapped.some((item) => item.id === currentId));
+      if (!includesCurrentMessage) {
         mapped.push({ id: currentId || Number.MAX_SAFE_INTEGER, role: "user", content: String(currentMessage).slice(0, 1500) });
       }
       const bounded = [];
@@ -555,13 +572,44 @@ export class TelegramUserbotDO extends DurableObject {
         bounded.unshift({ role: item.role, content: item.content });
         chars += item.content.length;
       }
-      return bounded.length ? bounded : fallback;
+      const history = bounded.length ? bounded : fallback;
+      const diagnostic = {
+        event: "telegram_history_loaded",
+        source: "telegram",
+        telegramMessagesReturned: items.length,
+        textMessagesForPrivateChat: mapped.length,
+        historyMessagesSelected: history.length,
+        historyCharactersSelected: history.reduce((total, item) => total + item.content.length, 0),
+        includesCurrentMessage,
+      };
+      this.status = {
+        ...this.status,
+        lastConversationHistoryAt: Date.now(),
+        lastConversationHistorySource: "telegram",
+        lastConversationHistoryCount: history.length,
+        lastConversationHistoryCharacters: diagnostic.historyCharactersSelected,
+        lastConversationHistoryIncludesCurrent: includesCurrentMessage,
+      };
+      console.log(JSON.stringify(diagnostic));
+      return history;
     } catch (error) {
-      console.warn("Telegram conversation history fetch failed:", String(error?.message || error).slice(0, 180));
+      const errorName = String(error?.name || "Error").slice(0, 60);
+      this.status = {
+        ...this.status,
+        lastConversationHistoryAt: Date.now(),
+        lastConversationHistorySource: "fallback",
+        lastConversationHistoryCount: 1,
+        lastConversationHistoryErrorName: errorName,
+      };
+      console.warn(JSON.stringify({
+        event: "telegram_history_fetch_failed",
+        source: "fallback",
+        historyMessages: 1,
+        errorName,
+      }));
       return fallback;
     }
   }
-
 
   async handleUpdate(update, updateDiagnostics = {}) {
     if (!this.client) return;
