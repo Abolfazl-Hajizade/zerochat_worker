@@ -619,10 +619,16 @@ export class TelegramUserbotDO extends DurableObject {
           console.warn("Telegram typing indicator could not be started:", String(error?.message || error).slice(0, 200));
         }
         let aiReplyReady = false;
-        const aiReplyPromise = generateAIReply(this.env, message.message).then((reply) => {
-          aiReplyReady = true;
-          return reply;
-        });
+        const aiReplyPromise = generateAIReply(this.env, message.message).then(
+          (reply) => {
+            aiReplyReady = true;
+            return reply;
+          },
+          (error) => {
+            aiReplyReady = true;
+            throw error;
+          },
+        );
         const typingDeadline = Date.now() + 7000;
         while (!aiReplyReady || Date.now() < typingDeadline) {
           const remaining = typingDeadline - Date.now();
