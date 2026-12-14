@@ -1,4 +1,4 @@
-import TelegramBot, { TelegramUserbotDO } from "./production-telegram-userbot.js";
+import TelegramBot, { TelegramUserbotDO } from "./telegram-bot.js";
 
 export { TelegramUserbotDO };
 
