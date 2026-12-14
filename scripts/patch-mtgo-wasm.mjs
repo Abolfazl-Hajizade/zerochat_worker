@@ -154,6 +154,24 @@ replaceOnce(
 \t\t\t\t})
 \t\t\t})
 \t\t}),
+\t\t"setTyping": js.FuncOf(func(this js.Value, args []js.Value) any {
+\t\t\tif len(args) < 2 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeString {
+\t\t\t\treturn newPromise(func(_, reject js.Value) { reject.Invoke(jsError(fmt.Errorf("setTyping: user id and access hash strings required"))) })
+\t\t\t}
+\t\t\tuserID, err1 := strconv.ParseInt(args[0].String(), 10, 64)
+\t\t\taccessHash, err2 := strconv.ParseInt(args[1].String(), 10, 64)
+\t\t\tif err1 != nil || err2 != nil { return newPromise(func(_, reject js.Value) { reject.Invoke(jsError(fmt.Errorf("setTyping: invalid Telegram user identifiers"))) }) }
+\t\t\treturn newPromise(func(resolve, reject js.Value) {
+\t\t\t\tsafeGo(reject, func() {
+\t\t\t\t\tctx, cancel := context.WithTimeout(context.Background(), timeout)
+\t\t\t\t\tdefer cancel()
+\t\t\t\t\treq := &tg.MessagesSetTypingRequest{Peer: &tg.InputPeerUser{UserID: userID, AccessHash: accessHash}, Action: &tg.SendMessageTypingAction{}}
+\t\t\t\t\t_, err := client.Raw().Invoke(ctx, req, func(r *tg.Reader) (tg.TLObject, error) { return tg.ReadTLObject(r) })
+\t\t\t\t\tif err != nil { reject.Invoke(jsError(fmt.Errorf("messages.setTyping: %w", err))); return }
+\t\t\t\t\tresolve.Invoke(js.ValueOf(true))
+\t\t\t\t})
+\t\t\t})
+\t\t}),
 \t\t"sendMessageToUser": js.FuncOf(func(this js.Value, args []js.Value) any {
 \t\t\tif len(args) < 3 || args[0].Type() != js.TypeString || args[1].Type() != js.TypeString || args[2].Type() != js.TypeString {
 \t\t\t\treturn newPromise(func(_, reject js.Value) {
