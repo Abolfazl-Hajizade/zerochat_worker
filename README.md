@@ -1,23 +1,20 @@
-# ZeroChat Telegram Worker
+# Qubo Telegram Bot Worker
 
-Cloudflare Worker for the Telegram MTProto userbot.
+Cloudflare Worker that receives Telegram Bot API webhooks and sends each incoming text message to Groq.
 
-## Features
-- MTProto Go/WASM runtime with JavaScript update callback.
-- Durable Object session owner.
-- Authenticated `POST /userbot/start` and `GET /userbot/status`.
-- Private-message filtering for the configured target and deduplication.
-- AI reply integration through Groq.
+## Behavior
+- Uses the Qubo Telegram bot token through the `TELEGRAM_BOT_TOKEN` Worker secret.
+- Sends only the current incoming message to the AI; no conversation history or system prompt is included.
+- Stores incoming user messages in the Worker Durable Object SQLite storage.
+- Does not store AI-generated replies.
+- Accepts messages from all Telegram users; there is no sender allowlist.
+- Configures the Telegram webhook automatically through the Worker's scheduled trigger.
 
-## Cloudflare configuration
-Configure these Worker secrets before starting:
-- `TELEGRAM_API_ID`
-- `TELEGRAM_API_HASH`
-- `TELEGRAM_SESSION`
-- `ADMIN_SECRET`
-- `GROQ_API_KEY` (for AI replies; optional only if AI replies are disabled)
+## Required Worker secrets
+- `TELEGRAM_BOT_TOKEN`
+- `GROQ_API_KEY`
 
-Never commit secrets or Telegram session strings.
+Never commit bot tokens or API keys.
 
 ## Build and deploy
 ```bash
@@ -26,8 +23,3 @@ npm test
 npm run check
 npm run deploy
 ```
-
-The GitHub Actions workflow builds the patched WASM binary and validates the Wrangler bundle. A successful build does not by itself prove Telegram authentication; verify `/userbot/status` after configuring secrets.
-
-## Runtime limitations
-Cloudflare Workers do not provide an always-running process. Durable Object outbound connections may be interrupted; reconnect and Telegram update-difference recovery are needed for resilient long-running operation. Continuous, gap-free 24/7 operation is not guaranteed.
