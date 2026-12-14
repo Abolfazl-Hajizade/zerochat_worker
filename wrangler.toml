@@ -3,9 +3,6 @@ main = "src/index.js"
 compatibility_date = "2026-12-12"
 compatibility_flags = ["nodejs_compat"]
 
-[assets]
-directory = "./assets"
-binding = "ASSETS"
 
 [[durable_objects.bindings]]
 name = "TELEGRAM_USERBOT"
