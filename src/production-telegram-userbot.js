@@ -80,7 +80,7 @@ async function generateAIReply(env, incomingText, history = []) {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        model: "openai/gpt-oss-20b",
+        model: "openai/gpt-oss-120b",
         messages,
         max_completion_tokens: 300,
         temperature: 0.7,
