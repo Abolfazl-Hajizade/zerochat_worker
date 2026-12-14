@@ -17,6 +17,27 @@ async function telegramApi(env, method, payload = {}) {
   return result.result;
 }
 
+const PAGES_WEBHOOK_URL = "https://qubo-c0i.pages.dev/api/telegram";
+
+async function webhookSecret(token) {
+  const bytes = new TextEncoder().encode(token + ":qubo-telegram-webhook");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function ensurePagesWebhook(env) {
+  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
+  const info = await telegramApi(env, "getWebhookInfo");
+  if (info.url !== PAGES_WEBHOOK_URL) {
+    await telegramApi(env, "setWebhook", {
+      url: PAGES_WEBHOOK_URL,
+      secret_token: await webhookSecret(env.TELEGRAM_BOT_TOKEN),
+      allowed_updates: ["message", "inline_query"],
+      drop_pending_updates: false,
+    });
+  }
+}
+
 async function generateAIReply(env, incomingText) {
   if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const controller = new AbortController();
@@ -148,6 +169,14 @@ export class TelegramUserbotDO extends DurableObject {
 }
 
 export default {
+  async scheduled(_controller, env) {
+    try {
+      await ensurePagesWebhook(env);
+    } catch (error) {
+      console.error("Telegram Pages webhook setup failed:", String(error?.message || error).slice(0, 200));
+    }
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") {
