@@ -3,6 +3,18 @@ import { TelegramUserbotDO, loadMtgoRuntime } from "./production-telegram-userbo
 export { TelegramUserbotDO };
 
 export default {
+  async scheduled(controller, env, ctx) {
+    const stub = env.TELEGRAM_USERBOT.getByName("personal-account-base");
+    ctx.waitUntil(stub.fetch(new Request("https://userbot/ensure", {
+      method: "POST",
+      headers: { authorization: "Bearer " + env.ADMIN_SECRET },
+    })).then(async (response) => {
+      if (!response.ok) console.error("Scheduled Telegram reconnect check failed:", response.status);
+    }).catch((error) => {
+      console.error("Scheduled Telegram reconnect check failed:", String(error?.message || error).slice(0, 200));
+    }));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health") {

@@ -18,3 +18,6 @@ new_sqlite_classes = ["TelegramUserbotDO"]
 # Required secret bindings on this isolated script:
 # TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_SESSION, ADMIN_SECRET.
 # No production bindings or secrets are copied here.
+
+[triggers]
+crons = ["*/5 * * * *"]
