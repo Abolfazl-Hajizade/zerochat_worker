@@ -636,43 +636,39 @@ export class TelegramUserbotDO extends DurableObject {
       // Hard allowlist: never resolve or reply to any other private account.
       if (fromId !== AUTO_REPLY_ALLOWED_USER_ID) { skipCounts.senderNotAllowed++; continue; }
       privateCandidates++;
-      let accessHash = this.userAccessHashes.get(fromId);
-      if (!accessHash) {
-        await this.refreshDialogUsers();
-        accessHash = this.userAccessHashes.get(fromId);
-      }
-      // A private incoming update can identify the sender by numeric user ID
-      // without including a full User object/access_hash. Ask MTGo's peer
-      // resolver to complete the peer using its cache, persistence, and RPC fallbacks.
-      if (!accessHash && typeof this.client.resolvePeerById === "function") {
-        try {
-          const resolvedPeer = await this.client.resolvePeerById(fromId);
-          const resolvedUserId = text(resolvedPeer?.user_id ?? resolvedPeer?.userId);
-          const resolvedAccessHash = text(resolvedPeer?.access_hash ?? resolvedPeer?.accessHash);
-          if (resolvedUserId === fromId && resolvedAccessHash) {
-            accessHash = resolvedAccessHash;
-            this.userAccessHashes.set(fromId, accessHash);
-            this.status = {
-              ...this.status,
-              lastPeerResolveSucceeded: true,
-              lastPeerResolvePeerType: "InputPeerUser",
-              peerResolveSuccessCount: (this.status.peerResolveSuccessCount || 0) + 1,
-            };
-          } else {
-            this.status = { ...this.status, lastPeerResolveSucceeded: false, lastPeerResolvePeerType: "unexpected_peer_shape" };
-          }
-        } catch (error) {
-          this.status = {
-            ...this.status,
-            lastPeerResolveSucceeded: false,
-            lastPeerResolveErrorName: String(error?.name || "Error").slice(0, 60),
-            peerResolveFailureCount: (this.status.peerResolveFailureCount || 0) + 1,
-          };
+      // Always resolve the destination from the approved account's current
+      // Telegram username, then verify it matches the peer ID on this incoming
+      // message. Do not reuse a possibly stale access_hash from dialog storage.
+      let accessHash = "";
+      try {
+        if (typeof this.client.resolvePeer !== "function") {
+          throw new Error("MTProto username peer resolver is unavailable.");
         }
-      }
-      if (!accessHash) {
+        const resolvedPeer = await this.client.resolvePeer("@zero_d4y");
+        const resolvedUserId = text(resolvedPeer?.user_id ?? resolvedPeer?.userId);
+        const resolvedAccessHash = text(resolvedPeer?.access_hash ?? resolvedPeer?.accessHash);
+        if (resolvedUserId !== peerUserId || !resolvedAccessHash) {
+          throw new Error("Resolved Telegram peer does not match the latest incoming private peer.");
+        }
+        accessHash = resolvedAccessHash;
+        this.userAccessHashes.set(peerUserId, accessHash);
+        this.status = {
+          ...this.status,
+          lastPeerResolveSucceeded: true,
+          lastPeerResolvePeerType: String(resolvedPeer?._ || resolvedPeer?.constructorName || "InputPeerUser"),
+          lastPeerResolveAt: Date.now(),
+          peerResolveSuccessCount: (this.status.peerResolveSuccessCount || 0) + 1,
+        };
+      } catch (error) {
         skipCounts.missingAccessHash++;
-        console.warn("Skipping private Telegram message: sender access hash is unavailable after dialog refresh and numeric peer resolution.");
+        this.status = {
+          ...this.status,
+          lastPeerResolveSucceeded: false,
+          lastPeerResolveAt: Date.now(),
+          lastPeerResolveErrorName: String(error?.name || "Error").slice(0, 60),
+          peerResolveFailureCount: (this.status.peerResolveFailureCount || 0) + 1,
+        };
+        console.warn("Could not resolve the latest incoming Telegram peer:", String(error?.message || error).slice(0, 200));
         continue;
       }
       const messageId = Number(message.id);
