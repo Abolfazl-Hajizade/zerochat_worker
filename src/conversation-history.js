@@ -5,8 +5,8 @@ const MAX_MESSAGE_CHARACTERS = 1200;
 
 function normalizeMessage(value) {
   return String(value ?? "")
-    .replace(/[\\t\\r\\n]+/g, " ")
-    .replace(/\\s{2,}/g, " ")
+    .replace(/[\t\r\n]+/g, " ")
+    .replace(/\s{2,}/g, " ")
     .trim()
     .slice(0, MAX_MESSAGE_CHARACTERS);
 }
