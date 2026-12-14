@@ -28,6 +28,44 @@ async function loadMtgoRuntime() {
 
 function text(value) { return value == null ? "" : String(value); }
 
+async function generateAIReply(env, incomingText) {
+  if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort("Groq request timed out"), 12000);
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "authorization": "Bearer " + env.GROQ_API_KEY,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: "llama-3.1-8b-instant",
+        messages: [
+          {
+            role: "system",
+            content: "You are a natural, friendly Telegram chat partner. Reply in the same language as the user's message. Keep replies concise and conversational. Do not claim to be human or to have performed actions you have not performed.",
+          },
+          { role: "user", content: String(incomingText).slice(0, 6000) },
+        ],
+        max_completion_tokens: 300,
+        temperature: 0.7,
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new Error("Groq API returned HTTP " + response.status + (detail ? ": " + detail.slice(0, 300) : ""));
+    }
+    const payload = await response.json();
+    const answer = payload?.choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) throw new Error("Groq returned an empty reply.");
+    return answer.trim().slice(0, 4000);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function newMessages(value, out = []) {
   if (!value || typeof value !== "object") return out;
   if (Array.isArray(value)) {
@@ -560,8 +598,7 @@ export class TelegramUserbotDO extends DurableObject {
       const sendAttemptAt = Date.now();
       this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
-        const answer = "hello";
-        // Keep Telegram's typing indicator alive throughout the existing 7-second delay.
+        // Generate the AI response while preserving the 7-second minimum typing delay.
         const typingPeer = {
           _: "inputPeerUser",
           user_id: fromId,
@@ -581,13 +618,31 @@ export class TelegramUserbotDO extends DurableObject {
         } catch (error) {
           console.warn("Telegram typing indicator could not be started:", String(error?.message || error).slice(0, 200));
         }
-        await new Promise((resolve) => setTimeout(resolve, 4000));
-        try {
-          await sendTypingAction();
-        } catch (error) {
-          console.warn("Telegram typing indicator refresh failed:", String(error?.message || error).slice(0, 200));
+        let aiReplyReady = false;
+        const aiReplyPromise = generateAIReply(this.env, message.message).then((reply) => {
+          aiReplyReady = true;
+          return reply;
+        });
+        const typingDeadline = Date.now() + 7000;
+        while (!aiReplyReady || Date.now() < typingDeadline) {
+          const remaining = typingDeadline - Date.now();
+          if (remaining > 0) {
+            await new Promise((resolve) => setTimeout(resolve, Math.min(4000, remaining)));
+          } else if (!aiReplyReady) {
+            await Promise.race([
+              aiReplyPromise.then(() => undefined, () => undefined),
+              new Promise((resolve) => setTimeout(resolve, 3500)),
+            ]);
+          }
+          if (!aiReplyReady || Date.now() < typingDeadline) {
+            try {
+              await sendTypingAction();
+            } catch (error) {
+              console.warn("Telegram typing indicator refresh failed:", String(error?.message || error).slice(0, 200));
+            }
+          }
         }
-        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const answer = await aiReplyPromise;
         if (typeof this.client.sendMessageToUser !== "function") {
           throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
         }
