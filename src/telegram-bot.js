@@ -1,14 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
-const BOT_WEBHOOK_URL = "https://zerochat-worker.zeroday1010.workers.dev/telegram/webhook";
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODEL = "openai/gpt-oss-120b";
-
-async function webhookSecret(token) {
-  const bytes = new TextEncoder().encode(token + ":qubo-telegram-webhook");
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
-}
 
 async function telegramApi(env, method, payload = {}) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
@@ -22,21 +15,6 @@ async function telegramApi(env, method, payload = {}) {
     throw new Error(`Telegram Bot API ${method} failed with HTTP ${response.status}.`);
   }
   return result.result;
-}
-
-async function ensureWebhook(env) {
-  if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
-  const info = await telegramApi(env, "getWebhookInfo");
-  const secret = await webhookSecret(env.TELEGRAM_BOT_TOKEN);
-  if (info.url !== BOT_WEBHOOK_URL) {
-    await telegramApi(env, "setWebhook", {
-      url: BOT_WEBHOOK_URL,
-      secret_token: secret,
-      allowed_updates: ["message"],
-      drop_pending_updates: false,
-    });
-  }
-  return { configured: true, url: BOT_WEBHOOK_URL };
 }
 
 async function generateAIReply(env, incomingText) {
@@ -170,14 +148,6 @@ export class TelegramUserbotDO extends DurableObject {
 }
 
 export default {
-  async scheduled(_controller, env) {
-    try {
-      await ensureWebhook(env);
-    } catch (error) {
-      console.error("Telegram webhook setup failed:", String(error?.message || error).slice(0, 200));
-    }
-  },
-
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") {
@@ -188,14 +158,13 @@ export default {
         aiConfigured: Boolean(env.GROQ_API_KEY),
       });
     }
-    if (url.pathname !== "/telegram/webhook" || request.method !== "POST") {
+    if (url.pathname !== "/internal/telegram/message" || request.method !== "POST") {
       return Response.json({ ok: false, error: "not_found" }, { status: 404 });
     }
     if (!env.TELEGRAM_BOT_TOKEN || !env.GROQ_API_KEY) {
       return Response.json({ ok: false, error: "service_not_configured" }, { status: 503 });
     }
-    const expectedSecret = await webhookSecret(env.TELEGRAM_BOT_TOKEN);
-    if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== expectedSecret) {
+    if (request.headers.get("Authorization") !== "Bearer " + env.TELEGRAM_BOT_TOKEN) {
       return new Response("Unauthorized", { status: 401 });
     }
     try {
