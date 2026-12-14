@@ -1,4 +1,4 @@
-const FORMAL_PUNCTUATION = /[,،.。:：;؛()（）]/g;
+const FORMAL_PUNCTUATION = /[,،，.。۔:：;؛；()（）]/g;
 
 export function filterCasualPunctuation(value) {
   return String(value ?? "")
