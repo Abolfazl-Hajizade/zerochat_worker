@@ -28,7 +28,7 @@ async function loadMtgoRuntime() {
 
 function text(value) { return value == null ? "" : String(value); }
 
-async function generateAIReply(env, incomingText) {
+async function generateAIReply(env, incomingText, history = []) {
   if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("Groq request timed out"), 12000);
@@ -46,7 +46,11 @@ async function generateAIReply(env, incomingText) {
             role: "system",
             content: "Write natural Telegram replies in the voice and casual style of the account owner, as if composing an ordinary personal chat message. Match the incoming message's language, tone, vocabulary, and level of formality; for Persian, use fluent, everyday conversational Persian rather than formal or robotic wording. Keep replies concise, warm, context-aware, and human-sounding. Avoid generic assistant phrasing, AI-style disclaimers, unnecessary explanations, and announcing that you are an AI or bot. Respond directly to what was said. Do not invent personal experiences, facts, plans, promises, or actions on the account owner's behalf; when context is missing, keep the reply neutral and brief.",
           },
-          { role: "user", content: String(incomingText).slice(0, 6000) },
+          ...history.slice(-10).map((item) => ({
+            role: item.role === "assistant" ? "assistant" : "user",
+            content: String(item.content || "").slice(0, 1500),
+          })),
+          ...(history.length ? [] : [{ role: "user", content: String(incomingText).slice(0, 6000) }]),
         ],
         max_completion_tokens: 300,
         temperature: 0.7,
@@ -223,9 +227,17 @@ export class TelegramUserbotDO extends DurableObject {
         return Response.json({ ok: false, phase: "status_serialization_error", error: "Status data could not be serialized." }, { status: 500 });
       }
     }
-    if (!["/start", "/send-test", "/reset"].includes(path) || request.method !== "POST") return Response.json({ ok: false, error: "not_found" }, { status: 404 });
+    if (!["/start", "/send-test", "/reset", "/ensure"].includes(path) || request.method !== "POST") return Response.json({ ok: false, error: "not_found" }, { status: 404 });
     if (!this.env.ADMIN_SECRET || request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
       return new Response("Unauthorized", { status: 401 });
+    }
+    if (path === "/ensure") {
+      try {
+        await this.ensureConnection();
+        return Response.json({ ok: true, ...this.status });
+      } catch (error) {
+        return Response.json({ ok: false, error: String(error?.message || error).slice(0, 300) }, { status: 503 });
+      }
     }
     if (path === "/reset") {
       try {
@@ -410,7 +422,6 @@ export class TelegramUserbotDO extends DurableObject {
       accountId: text(me.id),
       privateMessagesEnabled: true,
     };
-    await this.ctx.storage.setAlarm(Date.now() + 12 * 60 * 1000);
   }
 
   createRandomId() {
@@ -509,6 +520,47 @@ export class TelegramUserbotDO extends DurableObject {
     }
   }
 
+  async loadConversationHistory(userId, accessHash, currentMessage, currentMessageId) {
+    const fallback = [{ role: "user", content: String(currentMessage).slice(0, 1500) }];
+    if (!this.client || typeof this.client.invoke !== "function") return fallback;
+    try {
+      const result = await this.client.invoke("messages.getHistory", {
+        peer: { _: "inputPeerUser", user_id: userId, access_hash: accessHash },
+        offset_id: 0, offset_date: 0, add_offset: 0, limit: 12, max_id: 0, min_id: 0, hash: 0,
+      });
+      const items = Array.isArray(result?.messages) ? result.messages : [];
+      const mapped = items
+        .filter((item) => item && typeof item.message === "string" && item.message.trim())
+        .filter((item) => {
+          const peer = item.peer_id ?? item.peerId;
+          const peerId = text(peer?.user_id ?? peer?.userId);
+          if (peerId !== userId) return false;
+          return item.out === true || senderId(item) === userId;
+        })
+        .map((item) => ({
+          id: Number(item.id) || 0,
+          role: item.out === true ? "assistant" : "user",
+          content: String(item.message).trim().slice(0, 1500),
+        }))
+        .sort((a, b) => a.id - b.id);
+      const currentId = Number(currentMessageId) || 0;
+      if (!currentId || !mapped.some((item) => item.id === currentId)) {
+        mapped.push({ id: currentId || Number.MAX_SAFE_INTEGER, role: "user", content: String(currentMessage).slice(0, 1500) });
+      }
+      const bounded = [];
+      let chars = 0;
+      for (let i = mapped.length - 1; i >= 0 && bounded.length < 10; i--) {
+        const item = mapped[i];
+        if (chars + item.content.length > 7000) continue;
+        bounded.unshift({ role: item.role, content: item.content });
+        chars += item.content.length;
+      }
+      return bounded.length ? bounded : fallback;
+    } catch (error) {
+      console.warn("Telegram conversation history fetch failed:", String(error?.message || error).slice(0, 180));
+      return fallback;
+    }
+  }
 
 
   async handleUpdate(update, updateDiagnostics = {}) {
@@ -605,21 +657,22 @@ export class TelegramUserbotDO extends DurableObject {
           access_hash: accessHash,
         };
         const sendTypingAction = async () => {
-          if (typeof this.client.invoke !== "function") {
-            throw new Error("MTProto RPC invoker is unavailable for typing status.");
+          if (typeof this.client.setTyping !== "function") {
+            throw new Error("Typed MTProto typing bridge is unavailable.");
           }
-          await this.client.invoke("messages.setTyping", {
-            peer: typingPeer,
-            action: { _: "sendMessageTypingAction" },
-          });
+          await this.client.setTyping(fromId, accessHash);
+          this.status = { ...this.status, lastTypingSucceededAt: Date.now(), typingSuccessCount: (this.status.typingSuccessCount || 0) + 1 };
         };
         try {
           await sendTypingAction();
         } catch (error) {
-          console.warn("Telegram typing indicator could not be started:", String(error?.message || error).slice(0, 200));
+          const typingError = String(error?.message || error).slice(0, 200);
+          this.status = { ...this.status, lastTypingErrorAt: Date.now(), lastTypingError: typingError };
+          console.warn("Telegram typing indicator could not be started:", typingError);
         }
         let aiReplyReady = false;
-        const aiReplyPromise = generateAIReply(this.env, message.message).then(
+        const historyPromise = this.loadConversationHistory(fromId, accessHash, message.message, messageId);
+        const aiReplyPromise = historyPromise.then((history) => generateAIReply(this.env, message.message, history)).then(
           (reply) => {
             aiReplyReady = true;
             return reply;
@@ -644,7 +697,9 @@ export class TelegramUserbotDO extends DurableObject {
             try {
               await sendTypingAction();
             } catch (error) {
-              console.warn("Telegram typing indicator refresh failed:", String(error?.message || error).slice(0, 200));
+              const typingError = String(error?.message || error).slice(0, 200);
+              this.status = { ...this.status, lastTypingErrorAt: Date.now(), lastTypingError: typingError };
+              console.warn("Telegram typing indicator refresh failed:", typingError);
             }
           }
         }
@@ -715,16 +770,30 @@ export class TelegramUserbotDO extends DurableObject {
     console.log("Telegram update processing completed:", diagnostics);
   }
 
+  async ensureConnection() {
+    if (!this.client || !this.status.connected) {
+      this.client = null;
+      await this.start();
+      return;
+    }
+    try {
+      await this.client.invoke("updates.getState", {});
+      this.status = { ...this.status, connected: true, phase: "connected", lastConnectionCheckAt: Date.now() };
+    } catch (error) {
+      this.status = { ...this.status, connected: false, phase: "reconnecting", lastConnectionCheckAt: Date.now(), lastConnectionCheckError: String(error?.message || error).slice(0, 200) };
+      try { await this.client.disconnect(); } catch {}
+      this.client = null;
+      await this.start();
+    }
+  }
+
+
   async alarm() {
     try {
-      if (this.client) await this.client.disconnect();
-      this.client = null;
-      this.status = { connected: false, phase: "reconnecting" };
-      await this.start();
+      await this.ensureConnection();
     } catch (error) {
-      this.status = { connected: false, phase: "error", error: String(error?.message || error).slice(0, 300) };
-      console.error("Telegram MTProto reconnect failed:", error?.message || error);
-      await this.ctx.storage.setAlarm(Date.now() + 60 * 1000);
+      this.status = { ...this.status, connected: false, phase: "error", error: String(error?.message || error).slice(0, 300) };
+      console.error("Telegram MTProto alarm reconnect failed:", error?.message || error);
     }
   }
 }
