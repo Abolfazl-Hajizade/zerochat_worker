@@ -4,14 +4,12 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "check": "node --check src/index.js && node --check src/handler.js && node --check src/wasm-runtime.js && node --check src/telegram-userbot-do.js && node --check src/production-telegram-userbot.js && node --check src/index.js && node --check scripts/patch-mtgo-wasm.mjs",
+    "check": "node --check src/index.js && node --check src/telegram-bot.js",
     "test": "node --test",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
-  "dependencies": {
-    "@mtgo-labs/wasm": "0.4.0"
-  },
+  "dependencies": {},
   "devDependencies": {
     "wrangler": "^4.0.0"
   }
