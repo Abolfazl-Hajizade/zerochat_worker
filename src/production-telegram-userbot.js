@@ -252,7 +252,12 @@ export class TelegramUserbotDO extends DurableObject {
     if (path === "/status" && request.method === "GET") {
       try {
         const safeStatus = toSafeStatusValue(this.status);
-        return Response.json({ ok: true, ...(safeStatus && typeof safeStatus === "object" && !Array.isArray(safeStatus) ? safeStatus : { status: safeStatus }) });
+        const statusPayload = safeStatus && typeof safeStatus === "object" && !Array.isArray(safeStatus) ? { ...safeStatus } : { status: safeStatus };
+        // The latest private message text is sensitive; expose it only to authenticated status requests.
+        if (request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
+          delete statusPayload.lastPrivateIncomingText;
+        }
+        return Response.json({ ok: true, ...statusPayload });
       } catch (error) {
         console.error("Status serialization failed:", String(error?.message || error).slice(0, 300));
         return Response.json({ ok: false, phase: "status_serialization_error", error: "Status data could not be serialized." }, { status: 500 });
@@ -636,6 +641,12 @@ export class TelegramUserbotDO extends DurableObject {
       if (fromId !== peerUserId) { skipCounts.senderPeerMismatch++; continue; }
       // Hard allowlist: never resolve or reply to any other private account.
       if (fromId !== AUTO_REPLY_ALLOWED_USER_ID) { skipCounts.senderNotAllowed++; continue; }
+      // Keep the most recent allowlisted private message available in authenticated /status diagnostics.
+      this.status = {
+        ...this.status,
+        lastPrivateIncomingAt: Date.now(),
+        lastPrivateIncomingText: String(message.message).replace(/[\\r\\n\\t]+/g, " ").slice(0, 1000),
+      };
       privateCandidates++;
       // Always resolve the destination from the approved account's current
       // Telegram username, then verify it matches the peer ID on this incoming
