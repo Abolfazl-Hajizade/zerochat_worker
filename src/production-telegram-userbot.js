@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import wasmModule from "./mtgo-wasm.wasm";
+import { mapPrivateConversationHistory } from "./telegram-history.js";
 
 let runtimePromise;
 // Auto-reply is restricted to the explicitly approved Telegram user @zero_d4y.
@@ -544,43 +545,19 @@ export class TelegramUserbotDO extends DurableObject {
         peer: { _: "inputPeerUser", user_id: userId, access_hash: accessHash },
         offset_id: 0, offset_date: 0, add_offset: 0, limit: 12, max_id: 0, min_id: 0, hash: 0,
       });
-      const items = Array.isArray(result?.messages) ? result.messages : [];
-      const mapped = items
-        .filter((item) => item && typeof item.message === "string" && item.message.trim())
-        .filter((item) => {
-          const peer = item.peer_id ?? item.peerId;
-          const peerId = text(peer?.user_id ?? peer?.userId);
-          if (peerId !== userId) return false;
-          return item.out === true || senderId(item) === userId;
-        })
-        .map((item) => ({
-          id: Number(item.id) || 0,
-          role: item.out === true ? "assistant" : "user",
-          content: String(item.message).trim().slice(0, 1500),
-        }))
-        .sort((a, b) => a.id - b.id);
-      const currentId = Number(currentMessageId) || 0;
-      const includesCurrentMessage = Boolean(currentId && mapped.some((item) => item.id === currentId));
-      if (!includesCurrentMessage) {
-        mapped.push({ id: currentId || Number.MAX_SAFE_INTEGER, role: "user", content: String(currentMessage).slice(0, 1500) });
-      }
-      const bounded = [];
-      let chars = 0;
-      for (let i = mapped.length - 1; i >= 0 && bounded.length < 10; i--) {
-        const item = mapped[i];
-        if (chars + item.content.length > 7000) continue;
-        bounded.unshift({ role: item.role, content: item.content });
-        chars += item.content.length;
-      }
-      const history = bounded.length ? bounded : fallback;
+      const items = Array.isArray(result?.messages)
+        ? result.messages
+        : Array.isArray(result?.result?.messages) ? result.result.messages : [];
+      const mappedResult = mapPrivateConversationHistory(items, userId, currentMessage, currentMessageId);
+      const history = mappedResult.history;
       const diagnostic = {
         event: "telegram_history_loaded",
         source: "telegram",
         telegramMessagesReturned: items.length,
-        textMessagesForPrivateChat: mapped.length,
+        textMessagesForPrivateChat: mappedResult.textMessagesForPrivateChat,
         historyMessagesSelected: history.length,
         historyCharactersSelected: history.reduce((total, item) => total + item.content.length, 0),
-        includesCurrentMessage,
+        includesCurrentMessage: mappedResult.includesCurrentMessage,
       };
       this.status = {
         ...this.status,
@@ -588,7 +565,7 @@ export class TelegramUserbotDO extends DurableObject {
         lastConversationHistorySource: "telegram",
         lastConversationHistoryCount: history.length,
         lastConversationHistoryCharacters: diagnostic.historyCharactersSelected,
-        lastConversationHistoryIncludesCurrent: includesCurrentMessage,
+        lastConversationHistoryIncludesCurrent: mappedResult.includesCurrentMessage,
       };
       console.log(JSON.stringify(diagnostic));
       return history;
