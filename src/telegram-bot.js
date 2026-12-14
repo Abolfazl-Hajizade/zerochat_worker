@@ -75,6 +75,9 @@ async function handleTelegramUpdate(update, env, database) {
   const fromId = message.from?.id;
   if (chatId == null || fromId == null) return;
 
+  // Telegram bot commands (including the /start button) are controls, not AI prompts.
+  if (/^\/[a-z0-9_]+(?:@[a-z0-9_]+)?(?:\s|$)/i.test(message.text.trim())) return;
+
   const claim = await database.fetch("https://database/claim", {
     method: "POST",
     headers: { "content-type": "application/json" },
