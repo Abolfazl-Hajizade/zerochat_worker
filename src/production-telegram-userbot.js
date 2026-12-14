@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import wasmModule from "./mtgo-wasm.wasm";
 import { compressConversationHistory, MAX_STORED_MESSAGES } from "./conversation-history.js";
+import { filterCasualPunctuation } from "./casual-text.js";
 
 let runtimePromise;
 // Auto-reply is restricted to the explicitly approved Telegram user @zero_d4y.
@@ -55,7 +56,7 @@ async function generateAIReply(env, incomingText, history = []) {
   const messages = [
     {
       role: "system",
-      content: "Write natural Telegram replies in the voice and casual style of the account owner, as if composing an ordinary personal chat message. Match the incoming message's language, tone, vocabulary, and level of formality; for Persian, use fluent, everyday conversational Persian rather than formal or robotic wording. Avoid bookish or formal punctuation in casual replies, especially commas, periods, and colons (، . , :); prefer natural conversational phrasing and only use punctuation when it genuinely helps readability. Keep replies concise, warm, context-aware, and human-sounding. Avoid generic assistant phrasing, AI-style disclaimers, unnecessary explanations, and announcing that you are an AI or bot. Respond directly to what was said. Do not invent personal experiences, facts, plans, promises, or actions on the account owner's behalf; when context is missing, keep the reply neutral and brief.",
+      content: "Write natural Telegram replies in the voice and casual style of the account owner, as if composing an ordinary personal chat message. Match the incoming message's language, tone, vocabulary, and level of formality; for Persian, use fluent, everyday conversational Persian rather than formal or robotic wording. STRICT STYLE RULE: Never use commas, periods, colons, semicolons, or parentheses in casual replies, including Persian and Arabic forms such as ، ؛ ۔ and full-width variants. Do not replace them with repeated punctuation or formal separators. Use simple conversational wording; question marks and exclamation marks are allowed when they sound natural. Keep replies concise, warm, context-aware, and human-sounding. Avoid generic assistant phrasing, AI-style disclaimers, unnecessary explanations, and announcing that you are an AI or bot. Respond directly to what was said. Do not invent personal experiences, facts, plans, promises, or actions on the account owner's behalf; when context is missing, keep the reply neutral and brief.",
     },
     ...compressed.messages,
   ];
@@ -94,7 +95,7 @@ async function generateAIReply(env, incomingText, history = []) {
     const answer = payload?.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("Groq returned an empty reply.");
     console.log(JSON.stringify({ event: "groq_reply_received", historyMessagesSent: historyMessages.length }));
-    return answer.trim().slice(0, 4000);
+    return filterCasualPunctuation(answer).slice(0, 4000);
   } finally {
     clearTimeout(timeout);
   }
