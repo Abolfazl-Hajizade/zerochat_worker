@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import wasmModule from "./mtgo-wasm.wasm";
 import { compressConversationHistory, MAX_STORED_MESSAGES } from "./conversation-history.js";
+import { filterCasualPunctuation } from "./casual-text.js";
 
 let runtimePromise;
 // Auto-reply is restricted to the explicitly approved Telegram user @zero_d4y.
@@ -94,7 +95,7 @@ async function generateAIReply(env, incomingText, history = []) {
     const answer = payload?.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("Groq returned an empty reply.");
     console.log(JSON.stringify({ event: "groq_reply_received", historyMessagesSent: historyMessages.length }));
-    return answer.trim().slice(0, 4000);
+    return filterCasualPunctuation(answer).slice(0, 4000);
   } finally {
     clearTimeout(timeout);
   }
