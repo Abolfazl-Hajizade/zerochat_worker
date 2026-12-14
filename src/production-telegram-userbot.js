@@ -253,10 +253,6 @@ export class TelegramUserbotDO extends DurableObject {
       try {
         const safeStatus = toSafeStatusValue(this.status);
         const statusPayload = safeStatus && typeof safeStatus === "object" && !Array.isArray(safeStatus) ? { ...safeStatus } : { status: safeStatus };
-        // The latest private message text is sensitive; expose it only to authenticated status requests.
-        if (request.headers.get("authorization") !== "Bearer " + this.env.ADMIN_SECRET) {
-          delete statusPayload.lastPrivateIncomingText;
-        }
         return Response.json({ ok: true, ...statusPayload });
       } catch (error) {
         console.error("Status serialization failed:", String(error?.message || error).slice(0, 300));
