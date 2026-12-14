@@ -6,7 +6,7 @@ import { filterCasualPunctuation } from "./casual-text.js";
 
 let runtimePromise;
 // Auto-reply is restricted to these explicitly approved private Telegram accounts.
-const AUTO_REPLY_ALLOWED_USERNAMES = ["@zero_d4y", "@Dolfinn3"];
+const AUTO_REPLY_ALLOWED_USERNAMES = ["@zero_d4y"];
 const AUTO_REPLY_INITIAL_USER_IDS = ["319795996"];
 
 async function loadMtgoRuntime() {
