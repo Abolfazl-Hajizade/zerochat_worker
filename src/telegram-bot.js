@@ -75,8 +75,23 @@ async function handleTelegramUpdate(update, env, database) {
   const fromId = message.from?.id;
   if (chatId == null || fromId == null) return;
 
-  // Telegram bot commands (including the /start button) are controls, not AI prompts.
-  if (/^\/[a-z0-9_]+(?:@[a-z0-9_]+)?(?:\s|$)/i.test(message.text.trim())) return;
+  // Handle Telegram commands explicitly. /start activates the chat with a welcome message
+  // and is never forwarded to the AI provider.
+  const command = message.text.trim().match(/^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?(?:\s|$)/i)?.[1]?.toLowerCase();
+  if (command) {
+    if (command === "start") {
+      await telegramApi(env, "sendMessage", {
+        chat_id: chatId,
+        text: "سلام! به کوبو خوش اومدی. پیام‌ات رو بفرست تا هوش مصنوعی پاسخ بده.",
+      });
+    } else if (command === "help") {
+      await telegramApi(env, "sendMessage", {
+        chat_id: chatId,
+        text: "برای گفتگو، پیام خودت رو همین‌جا ارسال کن.",
+      });
+    }
+    return;
+  }
 
   const claim = await database.fetch("https://database/claim", {
     method: "POST",
