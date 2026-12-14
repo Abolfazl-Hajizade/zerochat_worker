@@ -1,4 +1,4 @@
-name: Telegram userbot workspace checks
+name: Qubo Telegram bot checks
 
 permissions:
   contents: write
@@ -29,46 +29,21 @@ jobs:
       - name: Install dependencies
         run: npm install --no-package-lock
       - name: Syntax check
-        run: npm run check
+        run: node --check src/index.js && node --check src/production-telegram-userbot.js
       - name: Unit tests
         run: npm test
-      - name: Build patched MTProto WASM bridge
-        working-directory: ${{ runner.temp }}
-        run: |
-          git clone --depth 1 https://github.com/mtgo-labs/wasm.git mtgo-wasm
-          cd mtgo-wasm
-          node "${{ github.workspace }}/scripts/patch-mtgo-wasm.mjs" wasm/bridge.go
-          go version
-          GOOS=js GOARCH=wasm go build -trimpath -ldflags="-s -w" -o mtgo-wasm.wasm .
-          gzip -9 -c mtgo-wasm.wasm > mtgo-wasm.wasm.gz
-          mkdir -p "${{ github.workspace }}/assets"
-          cp mtgo-wasm.wasm.gz "${{ github.workspace }}/assets/mtgo-wasm.wasm.gz"
-          cp mtgo-wasm.wasm "${{ github.workspace }}/src/mtgo-wasm.wasm"
-          stat -c "Stripped WASM size: %s bytes" mtgo-wasm.wasm
-          cd "${{ github.workspace }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/mtgo-wasm.wasm.gz src/mtgo-wasm.wasm
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" = "main" ] && ! git diff --cached --quiet; then
-            git commit -m "Build patched MTProto WASM runtime asset"
-            git push origin HEAD:refs/heads/main
-          fi
       - name: Validate Wrangler configuration
-        working-directory: .
         run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker-dry-run"
-
       - name: Sync runtime secrets to Cloudflare
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: fee77653ff5c845da6b2e49423577230
-          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          TELEGRAM_SESSION: ${{ secrets.TELEGRAM_SESSION }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           set -euo pipefail
-          for name in TELEGRAM_API_ID TELEGRAM_API_HASH TELEGRAM_SESSION GROQ_API_KEY; do
+          for name in TELEGRAM_BOT_TOKEN GROQ_API_KEY; do
             value="${!name:-}"
             if [ -z "$value" ]; then
               echo "::error::Missing GitHub Actions secret: $name"
@@ -76,7 +51,6 @@ jobs:
             fi
             printf '%s' "$value" | npx wrangler secret put "$name"
           done
-
       - name: Deploy to Cloudflare Workers
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
