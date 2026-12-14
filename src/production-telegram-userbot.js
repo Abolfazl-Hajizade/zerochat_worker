@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import wasmModule from "./mtgo-wasm.wasm";
-import { compressConversationHistory } from "./conversation-history.js";
+import { compressConversationHistory, MAX_STORED_MESSAGES } from "./conversation-history.js";
 
 let runtimePromise;
 // Auto-reply is restricted to the explicitly approved Telegram user @zero_d4y.
@@ -561,7 +561,7 @@ export class TelegramUserbotDO extends DurableObject {
       role: entry.role === "assistant" ? "assistant" : "user",
       content: String(entry.content || "").slice(0, 6000),
       timestamp: Number(entry.timestamp) || Date.now(),
-    }].slice(-200);
+    }].slice(-MAX_STORED_MESSAGES);
     await this.ctx.storage.put(key, next);
     return { saved: true, count: next.length };
   }
@@ -681,10 +681,10 @@ export class TelegramUserbotDO extends DurableObject {
       const key = "handled:" + fromId + ":" + messageId;
       if (await this.ctx.storage.get(key)) { skipCounts.duplicate++; continue; }
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
-      await this.appendConversationMessage(fromId, { id: "telegram:" + messageId, role: "user", content: message.message, timestamp: Number(message.date) > 0 ? Number(message.date) * 1000 : Date.now() });
       const sendAttemptAt = Date.now();
       this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
+        await this.appendConversationMessage(fromId, { id: "telegram:" + messageId, role: "user", content: message.message, timestamp: Number(message.date) > 0 ? Number(message.date) * 1000 : Date.now() });
         // Generate the AI response while preserving the 7-second minimum typing delay.
         const typingPeer = {
           _: "inputPeerUser",
