@@ -4,7 +4,7 @@ import { compressConversationHistory } from "../src/conversation-history.js";
 
 test("compresses whitespace and drops adjacent duplicate turns", () => {
   const result = compressConversationHistory([
-    { role: "user", content: "  hello\\n   there " },
+    { role: "user", content: "  hello\n   there " },
     { role: "user", content: "hello there" },
     { role: "assistant", content: " hi   " },
   ]);
