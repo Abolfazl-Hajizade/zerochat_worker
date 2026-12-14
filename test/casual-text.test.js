@@ -4,7 +4,7 @@ import { filterCasualPunctuation } from "../src/casual-text.js";
 
 test("removes formal commas periods colons semicolons and parentheses", () => {
   assert.equal(
-    filterCasualPunctuation("سلام، خوبی؟ من خوبم. (امروز) ساعت ۵:۳۰؛ عالیه"),
+    filterCasualPunctuation("سلام، خوبی؟ من خوبم. (امروز) ساعت ۵:۳۰؛ عالیه۔"),
     "سلام خوبی؟ من خوبم امروز ساعت ۵ ۳۰ عالیه",
   );
 });
