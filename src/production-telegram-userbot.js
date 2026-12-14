@@ -5,8 +5,9 @@ import { compressConversationHistory, MAX_STORED_MESSAGES } from "./conversation
 import { filterCasualPunctuation } from "./casual-text.js";
 
 let runtimePromise;
-// Auto-reply is restricted to the explicitly approved Telegram user @zero_d4y.
-const AUTO_REPLY_ALLOWED_USER_ID = "319795996";
+// Auto-reply is restricted to these explicitly approved private Telegram accounts.
+const AUTO_REPLY_ALLOWED_USERNAMES = ["@zero_d4y", "@Dolfinn3"];
+const AUTO_REPLY_INITIAL_USER_IDS = ["319795996"];
 
 async function loadMtgoRuntime() {
   if (!runtimePromise) {
@@ -240,6 +241,7 @@ export class TelegramUserbotDO extends DurableObject {
     this.env = env;
     this.client = null;
     this.userAccessHashes = new Map();
+    this.allowedUserIds = new Set(AUTO_REPLY_INITIAL_USER_IDS);
     this.channelAccessHashes = new Map();
     this.dialogRefreshPromise = null;
     this.starting = null;
@@ -553,7 +555,7 @@ export class TelegramUserbotDO extends DurableObject {
   }
 
   async appendConversationMessage(userId, entry) {
-    if (text(userId) !== AUTO_REPLY_ALLOWED_USER_ID) throw new Error("Conversation history is restricted to the approved private chat.");
+    if (!this.allowedUserIds.has(text(userId))) throw new Error("Conversation history is restricted to approved private chats.");
     const key = "conversation-history:" + text(userId);
     const entries = await this.ctx.storage.get(key) || [];
     const messageKey = String(entry.id);
@@ -571,7 +573,7 @@ export class TelegramUserbotDO extends DurableObject {
   async loadConversationHistory(userId, currentMessage, currentMessageId) {
     const fallback = [{ role: "user", content: String(currentMessage).slice(0, 1200) }];
     try {
-      if (text(userId) !== AUTO_REPLY_ALLOWED_USER_ID) throw new Error("Conversation history access denied.");
+      if (!this.allowedUserIds.has(text(userId))) throw new Error("Conversation history access denied.");
       const stored = await this.ctx.storage.get("conversation-history:" + text(userId));
       const entries = Array.isArray(stored) ? stored : [];
       const currentKey = "telegram:" + String(currentMessageId);
@@ -635,30 +637,32 @@ export class TelegramUserbotDO extends DurableObject {
       // Only one-to-one private messages are handled; groups and channels are ignored.
       if (!peerUserId) { skipCounts.missingOrNonPrivatePeer++; continue; }
       if (fromId !== peerUserId) { skipCounts.senderPeerMismatch++; continue; }
-      // Hard allowlist: never resolve or reply to any other private account.
-      if (fromId !== AUTO_REPLY_ALLOWED_USER_ID) { skipCounts.senderNotAllowed++; continue; }
-      // Keep the most recent allowlisted private message available in authenticated /status diagnostics.
-      this.status = {
-        ...this.status,
-        lastPrivateIncomingAt: Date.now(),
-        lastPrivateIncomingText: String(message.message).replace(/[\\r\\n\\t]+/g, " ").slice(0, 1000),
-      };
-      privateCandidates++;
-      // Always resolve the destination from the approved account's current
-      // Telegram username, then verify it matches the peer ID on this incoming
-      // message. Do not reuse a possibly stale access_hash from dialog storage.
+      // Resolve only the explicitly approved usernames and match the incoming private peer ID.
+      let resolvedPeer = null;
       let accessHash = "";
       try {
         if (typeof this.client.resolvePeer !== "function") {
           throw new Error("MTProto username peer resolver is unavailable.");
         }
-        const resolvedPeer = await this.client.resolvePeer("@zero_d4y");
-        const resolvedUserId = text(resolvedPeer?.user_id ?? resolvedPeer?.userId);
-        const resolvedAccessHash = text(resolvedPeer?.access_hash ?? resolvedPeer?.accessHash);
-        if (resolvedUserId !== peerUserId || !resolvedAccessHash) {
-          throw new Error("Resolved Telegram peer does not match the latest incoming private peer.");
+        for (const username of AUTO_REPLY_ALLOWED_USERNAMES) {
+          try {
+            const candidate = await this.client.resolvePeer(username);
+            const candidateId = text(candidate?.user_id ?? candidate?.userId);
+            const candidateAccessHash = text(candidate?.access_hash ?? candidate?.accessHash);
+            if (candidateId && candidateId === peerUserId && candidateAccessHash) {
+              resolvedPeer = candidate;
+              accessHash = candidateAccessHash;
+              break;
+            }
+          } catch (resolveError) {
+            console.warn("Approved Telegram username resolution failed:", String(resolveError?.message || resolveError).slice(0, 160));
+          }
         }
-        accessHash = resolvedAccessHash;
+        if (!resolvedPeer) {
+          skipCounts.senderNotAllowed++;
+          continue;
+        }
+        this.allowedUserIds.add(peerUserId);
         this.userAccessHashes.set(peerUserId, accessHash);
         this.status = {
           ...this.status,
@@ -679,6 +683,13 @@ export class TelegramUserbotDO extends DurableObject {
         console.warn("Could not resolve the latest incoming Telegram peer:", String(error?.message || error).slice(0, 200));
         continue;
       }
+      // Keep the most recent approved private message available in /status diagnostics.
+      this.status = {
+        ...this.status,
+        lastPrivateIncomingAt: Date.now(),
+        lastPrivateIncomingText: String(message.message).replace(/[\\r\\n\\t]+/g, " ").slice(0, 1000),
+      };
+      privateCandidates++;
       const messageId = Number(message.id);
       if (!Number.isSafeInteger(messageId) || messageId <= 0) { skipCounts.invalidMessageId++; continue; }
 
