@@ -33,15 +33,15 @@ function safeTelegramErrorDetails(error) {
   const errorName = String(error?.name || "Error").slice(0, 60);
   const errorCode = String(error?.code ?? error?.error_code ?? error?.errorCode ?? "").slice(0, 60);
   const errorMessage = String(error?.message || "")
-    .replace(/https?:\\/\\/\\S+/gi, "[redacted-url]")
-    .replace(/(["'`])(?:\\\\.|(?!\\1)[\\s\\S])*?\\1/g, "[redacted]")
+    .replace(/https?:\/\/\S+/gi, "[redacted-url]")
+    .replace(/(["'`])(?:\\.|(?!\1)[\s\S])*?\1/g, "[redacted]")
     .replace(/@[A-Za-z0-9_]{3,}/g, "@[redacted]")
-    .replace(/\\b\\d{5,}\\b/g, "[redacted-number]")
+    .replace(/\b\d{5,}\b/g, "[redacted-number]")
     .replace(/[A-Fa-f0-9]{24,}/g, "[redacted-token]")
-    .replace(/(session|access_hash|api_hash|token|secret)\\s*[:=]\\s*\\S+/gi, "$1=[redacted]")
-    .replace(/\\b(user_id|chat_id|channel_id)\\s*[:=]\\s*\\S+/gi, "$1=[redacted]")
-    .replace(/[\\r\\n\\t]+/g, " ")
-    .replace(/\\s{2,}/g, " ")
+    .replace(/(session|access_hash|api_hash|token|secret)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+    .replace(/\b(user_id|chat_id|channel_id)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
     .trim()
     .slice(0, 240);
   return { errorName, errorCode: errorCode || null, errorMessage: errorMessage || null };
