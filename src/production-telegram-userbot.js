@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import wasmModule from "./mtgo-wasm.wasm";
-import { mapPrivateConversationHistory } from "./telegram-history.js";
+import { compressConversationHistory } from "./conversation-history.js";
 
 let runtimePromise;
 // Auto-reply is restricted to the explicitly approved Telegram user @zero_d4y.
@@ -51,21 +51,21 @@ async function generateAIReply(env, incomingText, history = []) {
   if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("Groq request timed out"), 12000);
+  const compressed = compressConversationHistory(history.length ? history : [{ role: "user", content: incomingText }]);
   const messages = [
     {
       role: "system",
       content: "Write natural Telegram replies in the voice and casual style of the account owner, as if composing an ordinary personal chat message. Match the incoming message's language, tone, vocabulary, and level of formality; for Persian, use fluent, everyday conversational Persian rather than formal or robotic wording. Keep replies concise, warm, context-aware, and human-sounding. Avoid generic assistant phrasing, AI-style disclaimers, unnecessary explanations, and announcing that you are an AI or bot. Respond directly to what was said. Do not invent personal experiences, facts, plans, promises, or actions on the account owner's behalf; when context is missing, keep the reply neutral and brief.",
     },
-    ...history.slice(-10).map((item) => ({
-      role: item.role === "assistant" ? "assistant" : "user",
-      content: String(item.content || "").slice(0, 1500),
-    })),
-    ...(history.length ? [] : [{ role: "user", content: String(incomingText).slice(0, 6000) }]),
+    ...compressed.messages,
   ];
   const historyMessages = messages.slice(1);
   console.log(JSON.stringify({
     event: "groq_request_prepared",
     historyMessagesSent: historyMessages.length,
+    historyCharactersBeforeCompression: compressed.originalCharacters,
+    historyCharactersAfterCompression: compressed.compactedCharacters,
+    historyCompressionRatio: compressed.compressionRatio,
     userMessagesSent: historyMessages.filter((item) => item.role === "user").length,
     assistantMessagesSent: historyMessages.filter((item) => item.role === "assistant").length,
     historyCharactersSent: historyMessages.reduce((total, item) => total + item.content.length, 0),
@@ -550,60 +550,49 @@ export class TelegramUserbotDO extends DurableObject {
     }
   }
 
-  async loadConversationHistory(userId, accessHash, currentMessage, currentMessageId) {
-    const fallback = [{ role: "user", content: String(currentMessage).slice(0, 1500) }];
-    if (!this.client || typeof this.client.invoke !== "function") {
-      const diagnostic = { event: "telegram_history_unavailable", source: "fallback", historyMessages: 1, reason: "client_unavailable" };
-      this.status = { ...this.status, lastConversationHistoryAt: Date.now(), lastConversationHistorySource: "fallback", lastConversationHistoryCount: 1 };
-      console.warn(JSON.stringify(diagnostic));
-      return fallback;
-    }
+  async appendConversationMessage(userId, entry) {
+    if (text(userId) !== AUTO_REPLY_ALLOWED_USER_ID) throw new Error("Conversation history is restricted to the approved private chat.");
+    const key = "conversation-history:" + text(userId);
+    const entries = await this.ctx.storage.get(key) || [];
+    const messageKey = String(entry.id);
+    if (entries.some((item) => String(item.id) === messageKey)) return { saved: false, count: entries.length };
+    const next = [...entries, {
+      id: messageKey,
+      role: entry.role === "assistant" ? "assistant" : "user",
+      content: String(entry.content || "").slice(0, 6000),
+      timestamp: Number(entry.timestamp) || Date.now(),
+    }].slice(-200);
+    await this.ctx.storage.put(key, next);
+    return { saved: true, count: next.length };
+  }
+
+  async loadConversationHistory(userId, currentMessage, currentMessageId) {
+    const fallback = [{ role: "user", content: String(currentMessage).slice(0, 1200) }];
     try {
-      const result = await this.client.invoke("messages.getHistory", {
-        peer: { _: "inputPeerUser", user_id: userId, access_hash: accessHash },
-        offset_id: 0, offset_date: 0, add_offset: 0, limit: 12, max_id: 0, min_id: 0, hash: 0,
-      });
-      const items = Array.isArray(result?.messages)
-        ? result.messages
-        : Array.isArray(result?.result?.messages) ? result.result.messages : [];
-      const mappedResult = mapPrivateConversationHistory(items, userId, currentMessage, currentMessageId);
-      const history = mappedResult.history;
-      const diagnostic = {
-        event: "telegram_history_loaded",
-        source: "telegram",
-        telegramMessagesReturned: items.length,
-        textMessagesForPrivateChat: mappedResult.textMessagesForPrivateChat,
+      if (text(userId) !== AUTO_REPLY_ALLOWED_USER_ID) throw new Error("Conversation history access denied.");
+      const stored = await this.ctx.storage.get("conversation-history:" + text(userId));
+      const entries = Array.isArray(stored) ? stored : [];
+      const currentKey = "telegram:" + String(currentMessageId);
+      const withCurrent = entries.some((item) => String(item.id) === currentKey)
+        ? entries
+        : [...entries, { id: currentKey, role: "user", content: String(currentMessage), timestamp: Date.now() }];
+      const history = withCurrent.slice(-40).map(({ role, content }) => ({ role, content }));
+      this.status = {
+        ...this.status,
+        lastConversationHistoryAt: Date.now(),
+        lastConversationHistorySource: "durable_object_storage",
+        lastConversationHistoryCount: history.length,
+        lastConversationHistoryCharacters: history.reduce((total, item) => total + item.content.length, 0),
+      };
+      console.log(JSON.stringify({
+        event: "conversation_history_loaded",
+        source: "durable_object_storage",
         historyMessagesSelected: history.length,
         historyCharactersSelected: history.reduce((total, item) => total + item.content.length, 0),
-        includesCurrentMessage: mappedResult.includesCurrentMessage,
-      };
-      this.status = {
-        ...this.status,
-        lastConversationHistoryAt: Date.now(),
-        lastConversationHistorySource: "telegram",
-        lastConversationHistoryCount: history.length,
-        lastConversationHistoryCharacters: diagnostic.historyCharactersSelected,
-        lastConversationHistoryIncludesCurrent: mappedResult.includesCurrentMessage,
-      };
-      console.log(JSON.stringify(diagnostic));
-      return history;
-    } catch (error) {
-      const errorDetails = safeTelegramErrorDetails(error);
-      this.status = {
-        ...this.status,
-        lastConversationHistoryAt: Date.now(),
-        lastConversationHistorySource: "fallback",
-        lastConversationHistoryCount: 1,
-        lastConversationHistoryErrorName: errorDetails.errorName,
-        lastConversationHistoryErrorCode: errorDetails.errorCode,
-        lastConversationHistoryErrorMessage: errorDetails.errorMessage,
-      };
-      console.warn(JSON.stringify({
-        event: "telegram_history_fetch_failed",
-        source: "fallback",
-        historyMessages: 1,
-        ...errorDetails,
       }));
+      return history.length ? history : fallback;
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "conversation_history_load_failed", errorName: String(error?.name || "Error").slice(0, 60) }));
       return fallback;
     }
   }
@@ -692,6 +681,7 @@ export class TelegramUserbotDO extends DurableObject {
       const key = "handled:" + fromId + ":" + messageId;
       if (await this.ctx.storage.get(key)) { skipCounts.duplicate++; continue; }
       await this.ctx.storage.put(key, { state: "processing", at: Date.now() });
+      await this.appendConversationMessage(fromId, { id: "telegram:" + messageId, role: "user", content: message.message, timestamp: Number(message.date) > 0 ? Number(message.date) * 1000 : Date.now() });
       const sendAttemptAt = Date.now();
       this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
@@ -716,7 +706,7 @@ export class TelegramUserbotDO extends DurableObject {
           console.warn("Telegram typing indicator could not be started:", typingError);
         }
         let aiReplyReady = false;
-        const historyPromise = this.loadConversationHistory(fromId, accessHash, message.message, messageId);
+        const historyPromise = this.loadConversationHistory(fromId, message.message, messageId);
         const aiReplyPromise = historyPromise.then((history) => generateAIReply(this.env, message.message, history)).then(
           (reply) => {
             aiReplyReady = true;
@@ -753,6 +743,7 @@ export class TelegramUserbotDO extends DurableObject {
           throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
         }
         await this.client.sendMessageToUser(fromId, accessHash, answer.slice(0, 4000));
+        await this.appendConversationMessage(fromId, { id: "reply:" + messageId, role: "assistant", content: answer.slice(0, 4000), timestamp: Date.now() });
         repliesSent++;
         this.status = { ...this.status, lastAutoReplySucceededAt: Date.now(), lastAutoReplyStage: "completed" };
         await this.ctx.storage.put(key, { state: "sent", at: Date.now() });
