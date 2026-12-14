@@ -561,7 +561,33 @@ export class TelegramUserbotDO extends DurableObject {
       this.status = { ...this.status, lastAutoReplyAttemptAt: sendAttemptAt, lastAutoReplyStage: "sendMessageToUser" };
       try {
         const answer = "hello";
-        await new Promise((resolve) => setTimeout(resolve, 7000));
+        // Keep Telegram's typing indicator alive throughout the existing 7-second delay.
+        const typingPeer = {
+          _: "inputPeerUser",
+          user_id: fromId,
+          access_hash: accessHash,
+        };
+        const sendTypingAction = async () => {
+          if (typeof this.client.invoke !== "function") {
+            throw new Error("MTProto RPC invoker is unavailable for typing status.");
+          }
+          await this.client.invoke("messages.setTyping", {
+            peer: typingPeer,
+            action: { _: "sendMessageTypingAction" },
+          });
+        };
+        try {
+          await sendTypingAction();
+        } catch (error) {
+          console.warn("Telegram typing indicator could not be started:", String(error?.message || error).slice(0, 200));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        try {
+          await sendTypingAction();
+        } catch (error) {
+          console.warn("Telegram typing indicator refresh failed:", String(error?.message || error).slice(0, 200));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
         if (typeof this.client.sendMessageToUser !== "function") {
           throw new Error("Typed Telegram private-message sender is unavailable in the deployed WASM bridge.");
         }
