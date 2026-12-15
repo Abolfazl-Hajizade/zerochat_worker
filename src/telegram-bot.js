@@ -85,6 +85,37 @@ async function generateAIReply(env, incomingText, previousMessages = []) {
   }
 }
 
+async function generateHistoryAnswer(env, database, userId, updateId, incomingText) {
+  if (!env.AI) throw new Error("Workers AI binding is not configured.");
+  const response = await database.fetch("https://database/context", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ userId, updateId }),
+  });
+  if (!response.ok) throw new Error("Could not load full conversation history.");
+  const context = await response.json();
+  const history = Array.isArray(context.messages) ? context.messages : [];
+  const prompt = [
+    "سؤال فعلی کاربر را فقط با اتکا به تاریخچه واقعی همین کاربر پاسخ بده.",
+    "برای پاسخ، تمام پیام‌های موجود در تاریخچه و اطلاعات پروفایل را بررسی کن؛ اطلاعات مرتبط را از موضوعات قبلی هم پیدا کن.",
+    "اگر پاسخ در تاریخچه یا پروفایل وجود ندارد، چیزی حدس نزن و به‌روشنی بگو که اطلاعات کافی برای پاسخ در دسترس نیست.",
+    "پاسخ را به زبان پیام کاربر، روشن و مستقیم بنویس. هیچ تگ داخلی مانند #unknow را در پاسخ نیاور.",
+    "پروفایل کاربر:\\n" + (typeof context.profile === "string" ? context.profile : ""),
+    "تاریخچه پیام‌های کاربر (قدیمی به جدید):\\n" + history.map((item, index) => (index + 1) + ". " + String(item.text || "")).join("\\n"),
+    "سؤال فعلی کاربر:\\n" + incomingText,
+  ].join("\\n\\n");
+  const result = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
+    messages: [
+      { role: "system", content: "به تاریخچه وفادار بمان؛ واقعیت نساز و اگر پاسخ مستند نیست، صریحاً اعلام کن که نمی‌دانی." },
+      { role: "user", content: prompt },
+    ],
+    max_tokens: 700,
+  });
+  const answer = result?.response ?? result?.output_text ?? result?.result?.response;
+  if (typeof answer !== "string" || !answer.trim()) throw new Error("Workers AI returned an empty reply.");
+  return answer.trim().slice(0, 4000);
+}
+
 async function handleTelegramUpdate(update, env, database) {
   const message = update?.message;
   if (!message || typeof message.text !== "string" || !message.text.trim()) return;
@@ -128,7 +159,11 @@ async function handleTelegramUpdate(update, env, database) {
 
   try {
     const previousMessages = await getLatestPreviousMessages(database, String(fromId), update.update_id);
-    const answer = await generateAIReply(env, message.text, previousMessages);
+    const groqAnswer = await generateAIReply(env, message.text, previousMessages);
+    const answer = groqAnswer.includes("#unknow")
+      ? await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text)
+      : groqAnswer.replace(/#unknow/g, "").trim();
+    if (!answer) throw new Error("AI providers returned an empty reply.");
     await telegramApi(env, "sendMessage", { chat_id: chatId, text: answer });
     await database.fetch("https://database/complete", {
       method: "POST",
