@@ -137,6 +137,48 @@ async function generateHistoryAnswer(env, database, userId, updateId, incomingTe
   return answer.trim().slice(0, 4000);
 }
 
+
+async function checkGroqStatus(env) {
+  if (!env.GROQ_API_KEY) return false;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort("status check timed out"), 10000);
+  try {
+    const response = await fetch(GROQ_URL, {
+      method: "POST",
+      headers: { authorization: "Bearer " + env.GROQ_API_KEY, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        messages: [{ role: "user", content: "Reply with OK." }],
+        max_completion_tokens: 5,
+        temperature: 0,
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return false;
+    const payload = await response.json();
+    return typeof payload?.choices?.[0]?.message?.content === "string";
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function checkWorkersAIStatus(env) {
+  if (!env.AI) return false;
+  try {
+    const result = await env.AI.run("@cf/openai/gpt-oss-120b", {
+      messages: [{ role: "user", content: "Reply with OK." }],
+      max_tokens: 5,
+      temperature: 0,
+    });
+    const answer = result?.choices?.[0]?.message?.content ?? result?.response ?? result?.output_text ?? result?.result?.response;
+    return typeof answer === "string" && answer.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function handleTelegramUpdate(update, env, database) {
   const message = update?.message;
   if (!message || typeof message.text !== "string" || !message.text.trim()) return;
@@ -148,7 +190,21 @@ async function handleTelegramUpdate(update, env, database) {
   // and is never forwarded to the AI provider.
   const command = message.text.trim().match(/^\/([a-z0-9_]+)(?:@[a-z0-9_]+)?(?:\s|$)/i)?.[1]?.toLowerCase();
   if (command) {
-    if (command === "start") {
+    if (command === "status") {
+      if (String(fromId) !== "7431567147") {
+        await telegramApi(env, "sendMessage", { chat_id: chatId, text: "این دستور فقط برای مدیر ربات فعاله." });
+        return;
+      }
+      const [groqActive, workersAIActive] = await Promise.all([
+        checkGroqStatus(env),
+        checkWorkersAIStatus(env),
+      ]);
+      await telegramApi(env, "sendMessage", {
+        chat_id: chatId,
+        text: "وضعیت سرویس‌ها:\\nجیروک: " + (groqActive ? "فعال ✅" : "غیرفعال ❌") +
+          "\\nورکر هوش مصنوعی: " + (workersAIActive ? "فعال ✅" : "غیرفعال ❌"),
+      });
+    } else if (command === "start") {
       await telegramApi(env, "sendMessage", {
         chat_id: chatId,
         text: "سلام! به کوبو خوش اومدی. پیام‌ات رو بفرست تا هوش مصنوعی پاسخ بده.",
@@ -199,14 +255,6 @@ async function handleTelegramUpdate(update, env, database) {
           chat_id: chatId,
           text: "الان نمیتونم حرف بزنم بزاریم برای بعدا 😡😡😒😂",
         });
-        try {
-          await telegramApi(env, "sendMessage", {
-            chat_id: "7431567147",
-            text: "⚠️ هر دو سرویس هوش مصنوعی Qubo ناموفق شدند. پیام جایگزین برای کاربر ارسال شد. لطفاً وضعیت محدودیت یا دسترسی سرویس‌ها را بررسی کن.",
-          });
-        } catch (adminNotifyError) {
-          console.error("Could not notify Qubo admin:", String(adminNotifyError?.message || adminNotifyError).slice(0, 200));
-        }
         await database.fetch("https://database/complete", {
           method: "POST",
           headers: { "content-type": "application/json" },
