@@ -138,27 +138,33 @@ async function generateHistoryAnswer(env, database, userId, updateId, incomingTe
 }
 
 
+function extractStatusText(value) {
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value)) return value.map((part) => typeof part === "string" ? part : (typeof part?.text === "string" ? part.text : "")).join("").trim();
+  if (value && typeof value === "object") {
+    if (typeof value.text === "string") return value.text.trim();
+    if (typeof value.content === "string") return value.content.trim();
+  }
+  return "";
+}
+
 async function checkGroqStatus(env) {
-  if (!env.GROQ_API_KEY) return { active: false, reply: "", detail: "کلید Groq تنظیم نشده" };
+  if (!env.GROQ_API_KEY) return { active: false, reply: "", detail: "کلید Groq روی Worker تنظیم نشده" };
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort("status check timed out"), 15000);
+  const timeout = setTimeout(() => controller.abort("status check timed out"), 20000);
   try {
     const response = await fetch(GROQ_URL, {
       method: "POST",
       headers: { authorization: "Bearer " + env.GROQ_API_KEY, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        messages: [{ role: "user", content: "سلام" }],
-        max_completion_tokens: 80,
-        temperature: 0,
-      }),
+      body: JSON.stringify({ model: GROQ_MODEL, messages: [{ role: "user", content: "سلام؛ لطفاً کوتاه جواب بده." }], max_completion_tokens: 512, temperature: 0 }),
       signal: controller.signal,
+      cache: "no-store",
     });
     const payload = await response.json();
-    const reply = payload?.choices?.[0]?.message?.content;
+    const message = payload?.choices?.[0]?.message;
+    const reply = extractStatusText(message?.content) || extractStatusText(message?.reasoning) || extractStatusText(payload?.output_text);
     if (!response.ok) return { active: false, reply: "", detail: "HTTP " + response.status + ": " + (payload?.error?.message || "درخواست ناموفق بود") };
-    if (typeof reply !== "string" || !reply.trim()) return { active: false, reply: "", detail: "پاسخ خالی دریافت شد" };
-    return { active: true, reply: reply.trim().slice(0, 1200) };
+    return { active: true, reply, detail: reply ? "" : "API پاسخ موفق داد اما متن پاسخ در خروجی نبود" };
   } catch (error) {
     return { active: false, reply: "", detail: String(error?.message || error).slice(0, 180) };
   } finally {
@@ -167,16 +173,15 @@ async function checkGroqStatus(env) {
 }
 
 async function checkWorkersAIStatus(env) {
-  if (!env.AI) return { active: false, reply: "", detail: "اتصال Workers AI تنظیم نشده" };
+  if (!env.AI) return { active: false, reply: "", detail: "اتصال Workers AI روی Worker تنظیم نشده" };
   try {
     const result = await env.AI.run("@cf/openai/gpt-oss-120b", {
-      messages: [{ role: "user", content: "سلام" }],
-      max_tokens: 80,
+      messages: [{ role: "user", content: "سلام؛ لطفاً کوتاه جواب بده." }],
+      max_tokens: 256,
       temperature: 0,
     });
-    const answer = result?.choices?.[0]?.message?.content ?? result?.response ?? result?.output_text ?? result?.result?.response;
-    if (typeof answer !== "string" || !answer.trim()) return { active: false, reply: "", detail: "پاسخ خالی دریافت شد" };
-    return { active: true, reply: answer.trim().slice(0, 1200) };
+    const reply = extractStatusText(result?.response) || extractStatusText(result?.output_text) || extractStatusText(result?.output) || extractStatusText(result?.choices?.[0]?.message?.content) || extractStatusText(result?.result?.response);
+    return { active: true, reply, detail: reply ? "" : "درخواست به Workers AI موفق بود اما متن پاسخ در خروجی نبود" };
   } catch (error) {
     return { active: false, reply: "", detail: String(error?.message || error).slice(0, 180) };
   }
@@ -415,8 +420,11 @@ export default {
           checkGroqStatus(env),
           checkWorkersAIStatus(env),
         ]);
+        const checkedAt = new Date().toISOString();
         const report = [
-          "گزارش تست زنده سرویس‌ها با پیام «سلام»:",
+          "گزارش تازه تست سرویس‌ها",
+          "زمان بررسی: " + checkedAt,
+          "شناسه درخواست: " + String(update?.update_id ?? "نامشخص"),
           "",
           "Groq: " + (groq.active ? "فعال ✅" : "غیرفعال ❌"),
           "پاسخ: " + (groq.reply || groq.detail || "پاسخی دریافت نشد"),
