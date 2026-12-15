@@ -85,6 +85,27 @@ async function generateAIReply(env, incomingText, previousMessages = []) {
   }
 }
 
+
+async function generateFallbackCheck(env, incomingText, previousMessages = []) {
+  if (!env.AI) throw new Error("Workers AI binding is not configured.");
+  const prompt = [
+    "Instruction: Answer the current user message using recent user messages only when relevant. If you do not know the answer based on the available information, append exactly #unknow to the end of your reply. Do not invent facts. با یه شخصیت INFP شوخ طبع جواب بده با لحن فارسی روان. درمورد شخصیتت هیچ توضیحی نده. کلمه INFP رو توی جوابت اصلا نگو. پیام تکراری رو با تیکه کنایه شوخی جواب بده. جواب کوتاه بده.",
+    previousMessages.length ? "The five most recent previous user messages (oldest to newest):\\n" + previousMessages.map((item, index) => (index + 1) + ". " + item.text).join("\\n") : "There are no previous user messages.",
+    "New user message:\\n" + incomingText,
+  ].join("\\n\\n");
+  const result = await env.AI.run("@cf/openai/gpt-oss-120b", {
+    messages: [{ role: "user", content: prompt }],
+    max_tokens: 500,
+    temperature: 0.7,
+  });
+  const answer = result?.choices?.[0]?.message?.content
+    ?? result?.response
+    ?? result?.output_text
+    ?? result?.result?.response;
+  if (typeof answer !== "string" || !answer.trim()) throw new Error("Workers AI fallback check returned an empty reply.");
+  return answer.trim().slice(0, 4000);
+}
+
 async function generateHistoryAnswer(env, database, userId, updateId, incomingText) {
   if (!env.AI) throw new Error("Workers AI binding is not configured.");
   const response = await database.fetch("https://database/context", {
@@ -168,7 +189,10 @@ async function handleTelegramUpdate(update, env, database) {
     } catch (groqError) {
       console.error("Groq failed; falling back to Workers AI:", String(groqError?.message || groqError).slice(0, 200));
       try {
-        answer = await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text);
+        const fallbackAnswer = await generateFallbackCheck(env, message.text, previousMessages);
+        answer = fallbackAnswer.includes("#unknow")
+          ? await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text)
+          : fallbackAnswer.replace(/#unknow/g, "").trim();
       } catch (workersAiError) {
         console.error("Workers AI also failed; sending fallback message:", String(workersAiError?.message || workersAiError).slice(0, 200));
         await telegramApi(env, "sendMessage", {
