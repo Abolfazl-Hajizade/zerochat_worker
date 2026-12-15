@@ -167,7 +167,21 @@ async function handleTelegramUpdate(update, env, database) {
         : groqAnswer.replace(/#unknow/g, "").trim();
     } catch (groqError) {
       console.error("Groq failed; falling back to Workers AI:", String(groqError?.message || groqError).slice(0, 200));
-      answer = await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text);
+      try {
+        answer = await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text);
+      } catch (workersAiError) {
+        console.error("Workers AI also failed; sending fallback message:", String(workersAiError?.message || workersAiError).slice(0, 200));
+        await telegramApi(env, "sendMessage", {
+          chat_id: chatId,
+          text: "الان نمیتونم حرف بزنم بزاریم برای بعدا 😡😡😒😂",
+        });
+        await database.fetch("https://database/complete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ updateId: update.update_id }),
+        });
+        return;
+      }
     }
     if (!answer) throw new Error("AI providers returned an empty reply.");
     await telegramApi(env, "sendMessage", { chat_id: chatId, text: answer });
