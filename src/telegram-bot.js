@@ -96,22 +96,23 @@ async function generateHistoryAnswer(env, database, userId, updateId, incomingTe
   const context = await response.json();
   const history = Array.isArray(context.messages) ? context.messages : [];
   const prompt = [
-    "سؤال فعلی کاربر را فقط با اتکا به تاریخچه واقعی همین کاربر پاسخ بده.",
-    "برای پاسخ، تمام پیام‌های موجود در تاریخچه و اطلاعات پروفایل را بررسی کن؛ اطلاعات مرتبط را از موضوعات قبلی هم پیدا کن.",
-    "اگر پاسخ در تاریخچه یا پروفایل وجود ندارد، چیزی حدس نزن و به‌روشنی بگو که اطلاعات کافی برای پاسخ در دسترس نیست.",
-    "پاسخ را به زبان پیام کاربر، روشن و مستقیم بنویس. هیچ تگ داخلی مانند #unknow را در پاسخ نیاور.",
-    "پروفایل کاربر:\\n" + (typeof context.profile === "string" ? context.profile : ""),
-    "تاریخچه پیام‌های کاربر (قدیمی به جدید):\\n" + history.map((item, index) => (index + 1) + ". " + String(item.text || "")).join("\\n"),
-    "سؤال فعلی کاربر:\\n" + incomingText,
-  ].join("\\n\\n");
-  const result = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
-    messages: [
-      { role: "system", content: "به تاریخچه وفادار بمان؛ واقعیت نساز و اگر پاسخ مستند نیست، صریحاً اعلام کن که نمی‌دانی." },
-      { role: "user", content: prompt },
-    ],
+    "طبق تاریخچه کاربر به سوالش جواب بده و اگر جوابی پیدا نکردی خروجی مناسب برای ندونستن بده.",
+    "پروفایل کاربر:",
+    typeof context.profile === "string" ? context.profile : "",
+    "تاریخچه پیام‌های کاربر (قدیمی به جدید):",
+    ...history.map((item, index) => (index + 1) + ". " + String(item.text || "")),
+    "سؤال فعلی کاربر:",
+    incomingText,
+  ].join("\n\n");
+  const result = await env.AI.run("@cf/openai/gpt-oss-120b", {
+    messages: [{ role: "user", content: prompt }],
     max_tokens: 700,
+    temperature: 0.7,
   });
-  const answer = result?.response ?? result?.output_text ?? result?.result?.response;
+  const answer = result?.choices?.[0]?.message?.content
+    ?? result?.response
+    ?? result?.output_text
+    ?? result?.result?.response;
   if (typeof answer !== "string" || !answer.trim()) throw new Error("Workers AI returned an empty reply.");
   return answer.trim().slice(0, 4000);
 }
