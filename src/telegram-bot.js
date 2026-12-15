@@ -65,7 +65,7 @@ async function generateAIReply(env, incomingText, previousMessages = []) {
         messages: [{
           role: "user",
           content: [
-            "Instruction: Answer the current user message using recent user messages only when relevant. If you do not know the answer based on the available information, append exactly #unknow to the end of your reply. Do not invent facts. با یه شخصیت INFP شوخ طبع جواب بده با لحن فارسی روان. درمورد شخصیتت هیچ توضیحی نده. پیام تکراری رو با تیکه کنایه شوخی جواب بده.",
+            "Instruction: Answer the current user message using recent user messages only when relevant. If you do not know the answer based on the available information, append exactly #unknow to the end of your reply. Do not invent facts. با یه شخصیت INFP شوخ طبع جواب بده با لحن فارسی روان. درمورد شخصیتت هیچ توضیحی نده. کلمه INFP رو توی جوابت اصلا نگو. پیام تکراری رو با تیکه کنایه شوخی جواب بده.",
             previousMessages.length ? "The five most recent previous user messages (oldest to newest):\\n" + previousMessages.map((item, index) => (index + 1) + ". " + item.text).join("\\n") : "There are no previous user messages.",
             "New user message:\\n" + incomingText,
           ].join("\\n\\n"),
@@ -97,7 +97,7 @@ async function generateHistoryAnswer(env, database, userId, updateId, incomingTe
   const history = Array.isArray(context.messages) ? context.messages : [];
   const prompt = [
     "طبق تاریخچه کاربر به سوالش جواب بده و اگر جوابی پیدا نکردی خروجی مناسب برای ندونستن بده.",
-    "با یه شخصیت INFP شوخ طبع جواب بده با لحن فارسی روان. درمورد شخصیتت هیچ توضیحی نده. پیام تکراری رو با تیکه کنایه شوخی جواب بده.",
+    "با یه شخصیت INFP شوخ طبع جواب بده با لحن فارسی روان. درمورد شخصیتت هیچ توضیحی نده. کلمه INFP رو توی جوابت اصلا نگو. پیام تکراری رو با تیکه کنایه شوخی جواب بده.",
     "تاریخچه پیام‌های کاربر (قدیمی به جدید):",
     ...history.map((item, index) => (index + 1) + ". " + String(item.text || "")),
     "سؤال فعلی کاربر:",
