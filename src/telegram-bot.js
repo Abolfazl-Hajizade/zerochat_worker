@@ -38,7 +38,18 @@ async function ensurePagesWebhook(env) {
   }
 }
 
-async function generateAIReply(env, incomingText, previousMessage = "") {
+async function getLatestPreviousMessages(database, userId, updateId) {
+  const response = await database.fetch("https://database/context/recent", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ userId, updateId, limit: 5 }),
+  });
+  if (!response.ok) throw new Error("Could not load recent conversation messages.");
+  const result = await response.json();
+  return Array.isArray(result.messages) ? result.messages : [];
+}
+
+async function generateAIReply(env, incomingText, previousMessages = []) {
   if (!env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not configured.");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort("AI request timed out"), 20000);
@@ -51,7 +62,14 @@ async function generateAIReply(env, incomingText, previousMessage = "") {
       },
       body: JSON.stringify({
         model: GROQ_MODEL,
-        messages: [{ role: "user", content: [previousMessage ? "Previous user message:\n" + previousMessage : "", "Current user message:\n" + incomingText].join("\n\n") }],
+        messages: [{
+          role: "user",
+          content: [
+            "Instruction: Answer the current user message using recent user messages only when relevant. If you do not know the answer based on the available information, append exactly #unknow to the end of your reply. Do not invent facts.",
+            previousMessages.length ? "The five most recent previous user messages (oldest to newest):\\n" + previousMessages.map((item, index) => (index + 1) + ". " + item.text).join("\\n") : "There are no previous user messages.",
+            "New user message:\\n" + incomingText,
+          ].join("\\n\\n"),
+        }],
         max_completion_tokens: 500,
         temperature: 0.7,
       }),
@@ -109,7 +127,8 @@ async function handleTelegramUpdate(update, env, database) {
   if (claimResult.duplicate) return;
 
   try {
-    const answer = await generateAIReply(env, message.text);
+    const previousMessages = await getLatestPreviousMessages(database, String(fromId), update.update_id);
+    const answer = await generateAIReply(env, message.text, previousMessages);
     await telegramApi(env, "sendMessage", { chat_id: chatId, text: answer });
     await database.fetch("https://database/complete", {
       method: "POST",
@@ -153,6 +172,17 @@ export class TelegramUserbotDO extends DurableObject {
       });
       await this.ctx.storage.put(stateKey, { state: "processing", at: Date.now() });
       return Response.json({ ok: true, duplicate: false });
+    }
+    if (url.pathname === "/context/recent") {
+      const userId = String(data.userId ?? "");
+      if (!userId) return Response.json({ ok: false }, { status: 400 });
+      const entries = await this.ctx.storage.list({ prefix: "message:" + userId + ":", limit: 1000 });
+      const messages = [...entries.values()]
+        .filter((item) => item && String(item.updateId) !== String(data.updateId) && typeof item.text === "string")
+        .sort((a, b) => Number(a.date) - Number(b.date) || Number(a.updateId) - Number(b.updateId))
+        .slice(-5)
+        .map((item) => ({ text: item.text.slice(0, 2000), date: item.date }));
+      return Response.json({ ok: true, messages });
     }
     if (url.pathname === "/context/latest") {
       const userId = String(data.userId ?? "");
