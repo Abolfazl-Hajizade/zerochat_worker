@@ -175,6 +175,14 @@ async function handleTelegramUpdate(update, env, database) {
           chat_id: chatId,
           text: "الان نمیتونم حرف بزنم بزاریم برای بعدا 😡😡😒😂",
         });
+        try {
+          await telegramApi(env, "sendMessage", {
+            chat_id: "7431567147",
+            text: "⚠️ هر دو سرویس هوش مصنوعی Qubo ناموفق شدند. پیام جایگزین برای کاربر ارسال شد. لطفاً وضعیت محدودیت یا دسترسی سرویس‌ها را بررسی کن.",
+          });
+        } catch (adminNotifyError) {
+          console.error("Could not notify Qubo admin:", String(adminNotifyError?.message || adminNotifyError).slice(0, 200));
+        }
         await database.fetch("https://database/complete", {
           method: "POST",
           headers: { "content-type": "application/json" },
