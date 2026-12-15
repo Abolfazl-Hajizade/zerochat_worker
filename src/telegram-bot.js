@@ -139,43 +139,46 @@ async function generateHistoryAnswer(env, database, userId, updateId, incomingTe
 
 
 async function checkGroqStatus(env) {
-  if (!env.GROQ_API_KEY) return false;
+  if (!env.GROQ_API_KEY) return { active: false, reply: "", detail: "کلید Groq تنظیم نشده" };
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort("status check timed out"), 10000);
+  const timeout = setTimeout(() => controller.abort("status check timed out"), 15000);
   try {
     const response = await fetch(GROQ_URL, {
       method: "POST",
       headers: { authorization: "Bearer " + env.GROQ_API_KEY, "content-type": "application/json" },
       body: JSON.stringify({
         model: GROQ_MODEL,
-        messages: [{ role: "user", content: "Reply with OK." }],
-        max_completion_tokens: 5,
+        messages: [{ role: "user", content: "سلام" }],
+        max_completion_tokens: 80,
         temperature: 0,
       }),
       signal: controller.signal,
     });
-    if (!response.ok) return false;
     const payload = await response.json();
-    return typeof payload?.choices?.[0]?.message?.content === "string";
-  } catch {
-    return false;
+    const reply = payload?.choices?.[0]?.message?.content;
+    if (!response.ok) return { active: false, reply: "", detail: "HTTP " + response.status + ": " + (payload?.error?.message || "درخواست ناموفق بود") };
+    if (typeof reply !== "string" || !reply.trim()) return { active: false, reply: "", detail: "پاسخ خالی دریافت شد" };
+    return { active: true, reply: reply.trim().slice(0, 1200) };
+  } catch (error) {
+    return { active: false, reply: "", detail: String(error?.message || error).slice(0, 180) };
   } finally {
     clearTimeout(timeout);
   }
 }
 
 async function checkWorkersAIStatus(env) {
-  if (!env.AI) return false;
+  if (!env.AI) return { active: false, reply: "", detail: "اتصال Workers AI تنظیم نشده" };
   try {
     const result = await env.AI.run("@cf/openai/gpt-oss-120b", {
-      messages: [{ role: "user", content: "Reply with OK." }],
-      max_tokens: 5,
+      messages: [{ role: "user", content: "سلام" }],
+      max_tokens: 80,
       temperature: 0,
     });
     const answer = result?.choices?.[0]?.message?.content ?? result?.response ?? result?.output_text ?? result?.result?.response;
-    return typeof answer === "string" && answer.trim().length > 0;
-  } catch {
-    return false;
+    if (typeof answer !== "string" || !answer.trim()) return { active: false, reply: "", detail: "پاسخ خالی دریافت شد" };
+    return { active: true, reply: answer.trim().slice(0, 1200) };
+  } catch (error) {
+    return { active: false, reply: "", detail: String(error?.message || error).slice(0, 180) };
   }
 }
 
@@ -388,17 +391,43 @@ export default {
         aiConfigured: Boolean(env.GROQ_API_KEY),
       });
     }
-    if (url.pathname !== "/internal/telegram/message" || request.method !== "POST") {
+    const isStatus = url.pathname === "/internal/telegram/status";
+    const isMessage = url.pathname === "/internal/telegram/message";
+    if ((!isStatus && !isMessage) || request.method !== "POST") {
       return Response.json({ ok: false, error: "not_found" }, { status: 404 });
     }
-    if (!env.TELEGRAM_BOT_TOKEN || !env.GROQ_API_KEY) {
-      return Response.json({ ok: false, error: "service_not_configured" }, { status: 503 });
+    if (!env.TELEGRAM_BOT_TOKEN) {
+      return Response.json({ ok: false, error: "bot_not_configured" }, { status: 503 });
     }
     if (request.headers.get("Authorization") !== "Bearer " + env.TELEGRAM_BOT_TOKEN) {
       return new Response("Unauthorized", { status: 401 });
     }
     try {
       const update = await request.json();
+      if (isStatus) {
+        const message = update?.message;
+        const chatId = message?.chat?.id;
+        const senderId = message?.from?.id;
+        if (String(senderId ?? "") !== "7431567147" || String(chatId ?? "") !== "7431567147" || message?.chat?.type !== "private") {
+          return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
+        }
+        const [groq, workersAI] = await Promise.all([
+          checkGroqStatus(env),
+          checkWorkersAIStatus(env),
+        ]);
+        const report = [
+          "گزارش تست زنده سرویس‌ها با پیام «سلام»:",
+          "",
+          "Groq: " + (groq.active ? "فعال ✅" : "غیرفعال ❌"),
+          "پاسخ: " + (groq.reply || groq.detail || "پاسخی دریافت نشد"),
+          "",
+          "Workers AI: " + (workersAI.active ? "فعال ✅" : "غیرفعال ❌"),
+          "پاسخ: " + (workersAI.reply || workersAI.detail || "پاسخی دریافت نشد"),
+        ].join("\\n");
+        await telegramApi(env, "sendMessage", { chat_id: chatId, text: report });
+        return Response.json({ ok: true });
+      }
+      if (!env.GROQ_API_KEY) return Response.json({ ok: false, error: "service_not_configured" }, { status: 503 });
       const database = env.TELEGRAM_USERBOT.getByName("qubo-bot-database");
       await handleTelegramUpdate(update, env, database);
       return Response.json({ ok: true });
