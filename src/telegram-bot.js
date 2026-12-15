@@ -159,10 +159,16 @@ async function handleTelegramUpdate(update, env, database) {
 
   try {
     const previousMessages = await getLatestPreviousMessages(database, String(fromId), update.update_id);
-    const groqAnswer = await generateAIReply(env, message.text, previousMessages);
-    const answer = groqAnswer.includes("#unknow")
-      ? await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text)
-      : groqAnswer.replace(/#unknow/g, "").trim();
+    let answer;
+    try {
+      const groqAnswer = await generateAIReply(env, message.text, previousMessages);
+      answer = groqAnswer.includes("#unknow")
+        ? await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text)
+        : groqAnswer.replace(/#unknow/g, "").trim();
+    } catch (groqError) {
+      console.error("Groq failed; falling back to Workers AI:", String(groqError?.message || groqError).slice(0, 200));
+      answer = await generateHistoryAnswer(env, database, String(fromId), update.update_id, message.text);
+    }
     if (!answer) throw new Error("AI providers returned an empty reply.");
     await telegramApi(env, "sendMessage", { chat_id: chatId, text: answer });
     await database.fetch("https://database/complete", {
