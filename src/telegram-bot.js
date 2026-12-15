@@ -97,8 +97,6 @@ async function generateHistoryAnswer(env, database, userId, updateId, incomingTe
   const history = Array.isArray(context.messages) ? context.messages : [];
   const prompt = [
     "طبق تاریخچه کاربر به سوالش جواب بده و اگر جوابی پیدا نکردی خروجی مناسب برای ندونستن بده.",
-    "پروفایل کاربر:",
-    typeof context.profile === "string" ? context.profile : "",
     "تاریخچه پیام‌های کاربر (قدیمی به جدید):",
     ...history.map((item, index) => (index + 1) + ". " + String(item.text || "")),
     "سؤال فعلی کاربر:",
@@ -239,14 +237,7 @@ export class TelegramUserbotDO extends DurableObject {
         if (item && String(item.userId) === userId && typeof item.text === "string" && String(item.updateId) !== String(data.updateId)) unique.set(String(item.updateId), item);
       }
       const messages = [...unique.values()].sort((a, b) => Number(a.date) - Number(b.date) || Number(a.updateId) - Number(b.updateId)).slice(-80).map((item) => ({ text: item.text.slice(0, 2000), date: item.date }));
-      const profile = await this.ctx.storage.get("profile:" + userId);
-      return Response.json({ ok: true, profile: typeof profile === "string" ? profile : "", messages });
-    }
-    if (url.pathname === "/profile") {
-      const userId = String(data.userId ?? "");
-      if (!userId || typeof data.profile !== "string") return Response.json({ ok: false }, { status: 400 });
-      await this.ctx.storage.put("profile:" + userId, data.profile.slice(0, 4000));
-      return Response.json({ ok: true });
+      return Response.json({ ok: true, messages });
     }
     if (url.pathname === "/complete" || url.pathname === "/release") {
       const updateId = String(data.updateId ?? "");
