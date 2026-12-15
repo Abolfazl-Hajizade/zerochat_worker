@@ -423,7 +423,7 @@ export default {
           "",
           "Workers AI: " + (workersAI.active ? "فعال ✅" : "غیرفعال ❌"),
           "پاسخ: " + (workersAI.reply || workersAI.detail || "پاسخی دریافت نشد"),
-        ].join("\\n");
+        ].join("\n");
         await telegramApi(env, "sendMessage", { chat_id: chatId, text: report });
         return Response.json({ ok: true });
       }
