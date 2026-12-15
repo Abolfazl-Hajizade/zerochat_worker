@@ -183,7 +183,6 @@ export class TelegramUserbotDO extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method !== "POST") return Response.json({ ok: false }, { status: 405 });
-    const url = new URL(request.url);
     if (url.pathname === "/maintenance/delete-profiles") {
       const marker = "maintenance:profiles-deleted:v1";
       if (await this.ctx.storage.get(marker)) return Response.json({ ok: true, deleted: 0, alreadyDone: true });
