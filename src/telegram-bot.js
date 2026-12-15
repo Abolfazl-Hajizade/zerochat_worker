@@ -183,6 +183,16 @@ export class TelegramUserbotDO extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method !== "POST") return Response.json({ ok: false }, { status: 405 });
+    const url = new URL(request.url);
+    if (url.pathname === "/maintenance/delete-profiles") {
+      const marker = "maintenance:profiles-deleted:v1";
+      if (await this.ctx.storage.get(marker)) return Response.json({ ok: true, deleted: 0, alreadyDone: true });
+      const entries = await this.ctx.storage.list({ prefix: "profile:" });
+      const keys = [...entries.keys()];
+      if (keys.length) await this.ctx.storage.delete(keys);
+      await this.ctx.storage.put(marker, { at: Date.now(), deleted: keys.length });
+      return Response.json({ ok: true, deleted: keys.length, alreadyDone: false });
+    }
     const data = await request.json();
     if (url.pathname === "/claim") {
       const updateId = String(data.updateId ?? "");
@@ -255,6 +265,12 @@ export class TelegramUserbotDO extends DurableObject {
 
 export default {
   async scheduled(_controller, env) {
+    try {
+      const database = env.TELEGRAM_USERBOT.getByName("qubo-bot-database");
+      await database.fetch("https://database/maintenance/delete-profiles", { method: "POST" });
+    } catch (error) {
+      console.error("Profile cleanup failed:", String(error?.message || error).slice(0, 200));
+    }
     try {
       await ensurePagesWebhook(env);
     } catch (error) {
