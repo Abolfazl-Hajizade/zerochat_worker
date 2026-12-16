@@ -466,7 +466,7 @@ export default {
           const chunks = [];
           let current = "";
           for (const line of lines) {
-            const nextLine = current ? current + "\\n" + line : line;
+            const nextLine = current ? current + "\n" + line : line;
             if (nextLine.length > 3500 && current) { chunks.push(current); current = line; } else current = nextLine;
           }
           if (current) chunks.push(current);
@@ -476,10 +476,10 @@ export default {
           if (!response.ok) throw new Error("Could not list users with history.");
           const result = await response.json();
           const users = Array.isArray(result.users) ? result.users : [];
-          const lines = ["کاربران دارای تاریخچه: " + users.length, "برای دیدن پیام‌ها بزن: /history شناسه_کاربر", "",
-            ...users.slice(0, 80).map((item, index) => (index + 1) + ". شناسه: " + item.userId + " | پیام: " + item.count)];
+          const lines = ["📚 فهرست کاربران دارای تاریخچه", "تعداد کاربران: " + users.length, "برای دیدن پیام‌های هر کاربر، دستور نمایش او را بزن:", "",
+            ...users.slice(0, 80).map((item, index) => "👤 کاربر " + (index + 1) + "\n🆔 شناسه: " + item.userId + "\n💬 تعداد پیام‌ها: " + item.count + "\n🔎 نمایش پیام‌ها: /history " + item.userId)];
           if (result.truncated) lines.push("", "فهرست به‌دلیل حجم زیاد محدود شده است.");
-          await telegramApi(env, "sendMessage", { chat_id: chatId, text: lines.join("\\n").slice(0, 3900) });
+          await telegramApi(env, "sendMessage", { chat_id: chatId, text: lines.join("\n\n────────────\n\n").slice(0, 3900) });
         }
         return Response.json({ ok: true });
       }
