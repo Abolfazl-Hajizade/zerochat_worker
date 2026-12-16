@@ -472,7 +472,7 @@ export default {
           if (current) chunks.push(current);
           for (const chunk of chunks) await telegramApi(env, "sendMessage", { chat_id: chatId, text: chunk });
         } else {
-          const response = await database.fetch("https://database/history/users", { method: "POST" });
+          const response = await database.fetch("https://database/history/users", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
           if (!response.ok) throw new Error("Could not list users with history.");
           const result = await response.json();
           const users = Array.isArray(result.users) ? result.users : [];
