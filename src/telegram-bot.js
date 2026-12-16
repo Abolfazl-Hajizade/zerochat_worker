@@ -488,15 +488,21 @@ export default {
           const users = Array.isArray(result.users) ? result.users : [];
           const shownUsers = users.slice(0, 80);
           const escapeHtml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          const me = await telegramApi(env, "getMe", {});
+          const botUsername = me?.result?.username;
           const lines = ["<b>Users with history: " + users.length + "</b>", "",
-            ...shownUsers.map((item, index) => (index + 1) + '. <a href="tg://user?id=' + encodeURIComponent(item.userId) + '">' + escapeHtml(item.userId) + "</a> | Messages: " + item.count)];
+            ...shownUsers.map((item, index) => {
+              const historyLink = botUsername
+                ? "https://t.me/" + botUsername + "?start=history_" + encodeURIComponent(item.userId)
+                : "tg://user?id=" + encodeURIComponent(item.userId);
+              return (index + 1) + '. <a href="' + historyLink + '">' + escapeHtml(item.userId) + "</a> | Messages: " + item.count;
+            })];
           if (result.truncated || users.length > shownUsers.length) lines.push("", "List limited to the first 80 users.");
-          const keyboard = shownUsers.map((item) => [{ text: "Open History: " + String(item.userId), callback_data: "history:" + String(item.userId) }]);
           await telegramApi(env, "sendMessage", {
             chat_id: chatId,
-            text: lines.join("\\n"),
+            text: lines.join("\n"),
             parse_mode: "HTML",
-            ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+            disable_web_page_preview: true,
           });
         }
         return Response.json({ ok: true });
