@@ -489,7 +489,7 @@ export default {
           const shownUsers = users.slice(0, 80);
           const escapeHtml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
           const me = await telegramApi(env, "getMe", {});
-          const botUsername = me?.result?.username;
+          const botUsername = me?.username;
           const lines = ["<b>Users with history: " + users.length + "</b>", "",
             ...shownUsers.map((item, index) => {
               const historyLink = botUsername
