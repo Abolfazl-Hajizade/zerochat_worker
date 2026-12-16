@@ -28,11 +28,11 @@ async function webhookSecret(token) {
 async function ensurePagesWebhook(env) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
   const info = await telegramApi(env, "getWebhookInfo");
-  if (info.url !== PAGES_WEBHOOK_URL) {
+  if (info.url !== PAGES_WEBHOOK_URL || !info.allowed_updates?.includes("callback_query")) {
     await telegramApi(env, "setWebhook", {
       url: PAGES_WEBHOOK_URL,
       secret_token: await webhookSecret(env.TELEGRAM_BOT_TOKEN),
-      allowed_updates: ["message", "inline_query"],
+      allowed_updates: ["message", "inline_query", "callback_query"],
       drop_pending_updates: false,
     });
   }
@@ -442,13 +442,22 @@ export default {
     try {
       const update = await request.json();
       if (isHistory) {
-        const message = update?.message;
+        const callback = update?.callback_query;
+        if (callback && !/^history:\\d+$/.test(String(callback.data ?? ""))) {
+          return Response.json({ ok: false, error: "invalid_callback" }, { status: 400 });
+        }
+        const message = update?.message ?? (callback ? {
+          ...callback.message,
+          from: callback.from,
+          text: "/history " + String(callback.data).slice("history:".length),
+        } : null);
         const chatId = message?.chat?.id;
         const senderId = message?.from?.id;
         if (String(senderId ?? "") !== "7431567147" || String(chatId ?? "") !== "7431567147" || message?.chat?.type !== "private") {
           return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
         }
-        const match = String(message?.text ?? "").trim().match(/^\/history(?:@\w+)?(?:\s+(\d+))?$/i);
+        if (callback) await telegramApi(env, "answerCallbackQuery", { callback_query_id: callback.id });
+        const match = String(message?.text ?? "").trim().match(/^\\/history(?:@\\w+)?(?:\\s+(\\d+))?$/i);
         if (!match) {
           await telegramApi(env, "sendMessage", { chat_id: chatId, text: "قالب دستور: /history یا /history شناسه_کاربر" });
           return Response.json({ ok: true });
@@ -461,8 +470,9 @@ export default {
           if (!response.ok) throw new Error("Could not read requested history.");
           const result = await response.json();
           const messages = Array.isArray(result.messages) ? result.messages : [];
-          const lines = ["تاریخچه کاربر " + match[1] + " — " + messages.length + " پیام", "",
-            ...messages.map((item, index) => (index + 1) + ". [" + new Date(Number(item.date) * 1000).toLocaleString("fa-IR", { timeZone: "UTC" }) + "] " + item.text)];
+          const escapeHtml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          const lines = ["<b>User history: " + match[1] + " (" + messages.length + " messages)</b>", "",
+            ...messages.map((item, index) => (index + 1) + ". [" + new Date(Number(item.date) * 1000).toLocaleString("en-GB", { timeZone: "UTC", hour12: false }) + " UTC] " + escapeHtml(item.text))];
           const chunks = [];
           let current = "";
           for (const line of lines) {
@@ -470,16 +480,25 @@ export default {
             if (nextLine.length > 3500 && current) { chunks.push(current); current = line; } else current = nextLine;
           }
           if (current) chunks.push(current);
-          for (const chunk of chunks) await telegramApi(env, "sendMessage", { chat_id: chatId, text: chunk });
+          for (const chunk of chunks) await telegramApi(env, "sendMessage", { chat_id: chatId, text: chunk, parse_mode: "HTML" });
         } else {
           const response = await database.fetch("https://database/history/users", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
           if (!response.ok) throw new Error("Could not list users with history.");
           const result = await response.json();
           const users = Array.isArray(result.users) ? result.users : [];
-          const lines = ["📚 فهرست کاربران دارای تاریخچه", "تعداد کاربران: " + users.length, "برای دیدن پیام‌های هر کاربر، دستور نمایش او را بزن:", "",
-            ...users.slice(0, 80).map((item, index) => "👤 کاربر " + (index + 1) + "\n🆔 شناسه: " + item.userId + "\n💬 تعداد پیام‌ها: " + item.count + "\n🔎 نمایش پیام‌ها: /history " + item.userId)];
-          if (result.truncated) lines.push("", "فهرست به‌دلیل حجم زیاد محدود شده است.");
-          await telegramApi(env, "sendMessage", { chat_id: chatId, text: lines.join("\n").slice(0, 3900) });
+          const shownUsers = users.slice(0, 80);
+          const escapeHtml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+          const lines = ["<b>Users with history: " + users.length + "</b>", "",
+            ...shownUsers.map((item, index) => (index + 1) + '. <a href="tg://user?id=' + encodeURIComponent(item.userId) + '">' + escapeHtml(item.userId) + "</a> | Messages: " + item.count)];
+          if (result.truncated || users.length > shownUsers.length) lines.push("", "List limited to the first 80 users.");
+          const keyboard = shownUsers.map((item) => [{ text: "Open History: " + String(item.userId), callback_data: "history:" + String(item.userId) }]);
+          await telegramApi(env, "sendMessage", {
+            chat_id: chatId,
+            text: lines.join("\\n"),
+            parse_mode: "HTML",
+            ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+          });
+        }
         }
         return Response.json({ ok: true });
       }
