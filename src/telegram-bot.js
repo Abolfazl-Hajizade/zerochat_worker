@@ -443,7 +443,7 @@ export default {
       const update = await request.json();
       if (isHistory) {
         const callback = update?.callback_query;
-        if (callback && !/^history:\\d+$/.test(String(callback.data ?? ""))) {
+        if (callback && !/^history:\d+$/.test(String(callback.data ?? ""))) {
           return Response.json({ ok: false, error: "invalid_callback" }, { status: 400 });
         }
         const message = update?.message ?? (callback ? {
@@ -457,7 +457,7 @@ export default {
           return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
         }
         if (callback) await telegramApi(env, "answerCallbackQuery", { callback_query_id: callback.id });
-        const match = String(message?.text ?? "").trim().match(/^\\/history(?:@\\w+)?(?:\\s+(\\d+))?$/i);
+        const match = String(message?.text ?? "").trim().match(/^\/history(?:@\w+)?(?:\s+(\d+))?$/i);
         if (!match) {
           await telegramApi(env, "sendMessage", { chat_id: chatId, text: "قالب دستور: /history یا /history شناسه_کاربر" });
           return Response.json({ ok: true });
