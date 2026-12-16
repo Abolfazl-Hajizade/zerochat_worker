@@ -479,7 +479,7 @@ export default {
           const lines = ["📚 فهرست کاربران دارای تاریخچه", "تعداد کاربران: " + users.length, "برای دیدن پیام‌های هر کاربر، دستور نمایش او را بزن:", "",
             ...users.slice(0, 80).map((item, index) => "👤 کاربر " + (index + 1) + "\n🆔 شناسه: " + item.userId + "\n💬 تعداد پیام‌ها: " + item.count + "\n🔎 نمایش پیام‌ها: /history " + item.userId)];
           if (result.truncated) lines.push("", "فهرست به‌دلیل حجم زیاد محدود شده است.");
-          await telegramApi(env, "sendMessage", { chat_id: chatId, text: lines.join("\n\n────────────\n\n").slice(0, 3900) });
+          await telegramApi(env, "sendMessage", { chat_id: chatId, text: lines.join("\n").slice(0, 3900) });
         }
         return Response.json({ ok: true });
       }
