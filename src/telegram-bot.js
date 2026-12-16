@@ -325,6 +325,37 @@ export class TelegramUserbotDO extends DurableObject {
       await this.ctx.storage.put(stateKey, { state: "processing", at: Date.now() });
       return Response.json({ ok: true, duplicate: false });
     }
+    if (url.pathname === "/history/users") {
+      const users = new Map();
+      let cursor;
+      let pages = 0;
+      do {
+        const page = await this.ctx.storage.list({ prefix: "message:", limit: 1000, ...(cursor ? { cursor } : {}) });
+        for (const [key, item] of page.entries()) {
+          if (!item || typeof item.text !== "string") continue;
+          const userId = String(item.userId ?? key.split(":")[1] ?? "");
+          if (!userId) continue;
+          const current = users.get(userId) || { userId, count: 0, latest: 0 };
+          current.count += 1;
+          current.latest = Math.max(current.latest, Number(item.date) || 0);
+          users.set(userId, current);
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+        pages += 1;
+      } while (cursor && pages < 100);
+      return Response.json({ ok: true, users: [...users.values()].sort((a, b) => b.latest - a.latest), truncated: Boolean(cursor) });
+    }
+    if (url.pathname === "/history/user") {
+      const userId = String(data.userId ?? "");
+      if (!userId) return Response.json({ ok: false, error: "user_id_required" }, { status: 400 });
+      const entries = await this.ctx.storage.list({ prefix: "message:" + userId + ":", limit: 1000 });
+      const messages = [...entries.values()]
+        .filter((item) => item && typeof item.text === "string")
+        .sort((a, b) => Number(a.date) - Number(b.date) || Number(a.updateId) - Number(b.updateId))
+        .slice(-40)
+        .map((item) => ({ text: String(item.text).slice(0, 2000), date: item.date, updateId: item.updateId }));
+      return Response.json({ ok: true, userId, messages });
+    }
     if (url.pathname === "/context/recent") {
       const userId = String(data.userId ?? "");
       if (!userId) return Response.json({ ok: false }, { status: 400 });
@@ -397,8 +428,9 @@ export default {
       });
     }
     const isStatus = url.pathname === "/internal/telegram/status";
+    const isHistory = url.pathname === "/internal/telegram/history";
     const isMessage = url.pathname === "/internal/telegram/message";
-    if ((!isStatus && !isMessage) || request.method !== "POST") {
+    if ((!isStatus && !isHistory && !isMessage) || request.method !== "POST") {
       return Response.json({ ok: false, error: "not_found" }, { status: 404 });
     }
     if (!env.TELEGRAM_BOT_TOKEN) {
@@ -409,6 +441,48 @@ export default {
     }
     try {
       const update = await request.json();
+      if (isHistory) {
+        const message = update?.message;
+        const chatId = message?.chat?.id;
+        const senderId = message?.from?.id;
+        if (String(senderId ?? "") !== "7431567147" || String(chatId ?? "") !== "7431567147" || message?.chat?.type !== "private") {
+          return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
+        }
+        const match = String(message?.text ?? "").trim().match(/^\\/history(?:@\\w+)?(?:\\s+(\\d+))?$/i);
+        if (!match) {
+          await telegramApi(env, "sendMessage", { chat_id: chatId, text: "قالب دستور: /history یا /history شناسه_کاربر" });
+          return Response.json({ ok: true });
+        }
+        const database = env.TELEGRAM_USERBOT.getByName("qubo-bot-database");
+        if (match[1]) {
+          const response = await database.fetch("https://database/history/user", {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ userId: match[1] }),
+          });
+          if (!response.ok) throw new Error("Could not read requested history.");
+          const result = await response.json();
+          const messages = Array.isArray(result.messages) ? result.messages : [];
+          const lines = ["تاریخچه کاربر " + match[1] + " — " + messages.length + " پیام", "",
+            ...messages.map((item, index) => (index + 1) + ". [" + new Date(Number(item.date) * 1000).toLocaleString("fa-IR", { timeZone: "UTC" }) + "] " + item.text)];
+          const chunks = [];
+          let current = "";
+          for (const line of lines) {
+            const nextLine = current ? current + "\\n" + line : line;
+            if (nextLine.length > 3500 && current) { chunks.push(current); current = line; } else current = nextLine;
+          }
+          if (current) chunks.push(current);
+          for (const chunk of chunks) await telegramApi(env, "sendMessage", { chat_id: chatId, text: chunk });
+        } else {
+          const response = await database.fetch("https://database/history/users", { method: "POST" });
+          if (!response.ok) throw new Error("Could not list users with history.");
+          const result = await response.json();
+          const users = Array.isArray(result.users) ? result.users : [];
+          const lines = ["کاربران دارای تاریخچه: " + users.length, "برای دیدن پیام‌ها بزن: /history شناسه_کاربر", "",
+            ...users.slice(0, 80).map((item, index) => (index + 1) + ". شناسه: " + item.userId + " | پیام: " + item.count)];
+          if (result.truncated) lines.push("", "فهرست به‌دلیل حجم زیاد محدود شده است.");
+          await telegramApi(env, "sendMessage", { chat_id: chatId, text: lines.join("\\n").slice(0, 3900) });
+        }
+        return Response.json({ ok: true });
+      }
       if (isStatus) {
         const message = update?.message;
         const chatId = message?.chat?.id;
