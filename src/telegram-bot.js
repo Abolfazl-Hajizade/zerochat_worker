@@ -459,7 +459,7 @@ export default {
         if (callback) await telegramApi(env, "answerCallbackQuery", { callback_query_id: callback.id });
         const match = String(message?.text ?? "").trim().match(/^\/history(?:@\w+)?(?:\s+(\d+))?$/i);
         if (!match) {
-          await telegramApi(env, "sendMessage", { chat_id: chatId, text: "قالب دستور: /history یا /history شناسه_کاربر" });
+          await telegramApi(env, "sendMessage", { chat_id: chatId, text: "Usage: /history or /history <user_id>" });
           return Response.json({ ok: true });
         }
         const database = env.TELEGRAM_USERBOT.getByName("qubo-bot-database");
@@ -498,7 +498,6 @@ export default {
             parse_mode: "HTML",
             ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
           });
-        }
         }
         return Response.json({ ok: true });
       }
