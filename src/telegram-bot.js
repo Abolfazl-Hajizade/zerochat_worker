@@ -448,7 +448,7 @@ export default {
         if (String(senderId ?? "") !== "7431567147" || String(chatId ?? "") !== "7431567147" || message?.chat?.type !== "private") {
           return Response.json({ ok: false, error: "forbidden" }, { status: 403 });
         }
-        const match = String(message?.text ?? "").trim().match(/^\\/history(?:@\\w+)?(?:\\s+(\\d+))?$/i);
+        const match = String(message?.text ?? "").trim().match(/^\/history(?:@\w+)?(?:\s+(\d+))?$/i);
         if (!match) {
           await telegramApi(env, "sendMessage", { chat_id: chatId, text: "قالب دستور: /history یا /history شناسه_کاربر" });
           return Response.json({ ok: true });
